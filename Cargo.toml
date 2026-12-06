@@ -15,11 +15,7 @@ winres = "0.1"
 OriginalFilename = "EdenExplorer.exe"
 LegalCopyright = "Copyright © 2026"
 
-[dependencies]
-image = "0.25.10"
-eframe = "0.35.0"
-egui = { version = "0.35.0", features = ["serde"] }
-egui_extras = { version = "0.35.0", features = ["svg"] }
+[target.'cfg(windows)'.dependencies]
 ntapi = "0.4.3"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
@@ -52,6 +48,12 @@ windows = { version = "0.62.2", features = [
     "Win32_Globalization",
 ] }
 windows-core = "0.62.2"
+
+[dependencies]
+image = "0.25.10"
+eframe = "0.35.0"
+egui = { version = "0.35.0", features = ["serde"] }
+egui_extras = { version = "0.35.0", features = ["svg"] }
 crossbeam-channel = "0.5.15"
 dirs = "6.0"
 bincode = "1.3"
