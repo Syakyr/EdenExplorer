@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+
 #[cfg(windows)]
-use windows::Win32::Foundation::E_FAIL;
-#[cfg(windows)]
-use windows::Win32::Graphics::DirectWrite::*;
-#[cfg(windows)]
-use windows::core::*;
+use {
+    windows::Win32::Foundation::E_FAIL, windows::Win32::Graphics::DirectWrite::*, windows::core::*,
+};
 
 static SYSTEM_FONTS: LazyLock<Vec<String>> =
     LazyLock::new(|| get_system_fonts().unwrap_or_default());

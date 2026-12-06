@@ -2,39 +2,31 @@ use crate::core::portable;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use crossbeam_channel::Sender;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-#[cfg(windows)]
-use ntapi::ntioapi::{FILE_DIRECTORY_INFORMATION, IO_STATUS_BLOCK, NtQueryDirectoryFile};
 use serde::{Deserialize, Serialize};
-#[cfg(windows)]
-use std::ffi::OsString;
-#[cfg(windows)]
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-#[cfg(windows)]
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
 #[cfg(windows)]
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
-#[cfg(windows)]
-use windows::Win32::Foundation::{FILETIME, PROPERTYKEY};
-#[cfg(windows)]
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-#[cfg(windows)]
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW,
-    OPEN_EXISTING,
+use {
+    ntapi::ntioapi::{FILE_DIRECTORY_INFORMATION, IO_STATUS_BLOCK, NtQueryDirectoryFile},
+    std::ffi::OsString,
+    std::os::windows::ffi::{OsStrExt, OsStringExt},
+    std::sync::OnceLock,
+    windows::Win32::Foundation::{CloseHandle, HANDLE},
+    windows::Win32::Foundation::{FILETIME, PROPERTYKEY},
+    windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
+    windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        GetDiskFreeSpaceExW, OPEN_EXISTING,
+    },
+    windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName,
+    windows::Win32::UI::Shell::{IShellItem, IShellItem2},
+    windows::core::w,
+    windows::core::{GUID, Interface, PCWSTR},
 };
-#[cfg(windows)]
-use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
-#[cfg(windows)]
-use windows::Win32::UI::Shell::{IShellItem, IShellItem2};
-#[cfg(windows)]
-use windows::core::w;
-#[cfg(windows)]
-use windows::core::{GUID, Interface, PCWSTR};
 
 #[cfg(windows)]
 const STATUS_NO_MORE_FILES: i32 = 0x80000006u32 as i32;

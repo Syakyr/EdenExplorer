@@ -44,12 +44,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
+
 #[cfg(windows)]
-use windows::Win32::Foundation::{POINT, RECT};
-#[cfg(windows)]
-use windows::Win32::Graphics::Gdi::ClientToScreen;
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
+use {
+    windows::Win32::Foundation::{POINT, RECT},
+    windows::Win32::Graphics::Gdi::ClientToScreen,
+    windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos},
+};
 
 pub struct MainWindow {
     // MainWindow General Variables

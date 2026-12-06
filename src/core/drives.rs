@@ -1,42 +1,33 @@
-#[cfg(windows)]
-use crate::core::fs::get_drive_space;
-#[cfg(windows)]
-use crate::core::portable::{list_portable_devices_with_ids, make_portable_path};
-#[cfg(windows)]
-use std::ffi::OsString;
-#[cfg(windows)]
-use std::mem::size_of;
-#[cfg(windows)]
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-#[cfg(windows)]
-use windows::Win32::Devices::DeviceAndDriverInstallation::*;
-#[cfg(windows)]
-use windows::Win32::Foundation::*;
-#[cfg(windows)]
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDiskFreeSpaceExW, GetDriveTypeW,
-    GetLogicalDrives, GetVolumeInformationW, GetVolumePathNamesForVolumeNameW,
-    IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
-};
-#[cfg(windows)]
-use windows::Win32::System::IO::DeviceIoControl;
-#[cfg(windows)]
-use windows::Win32::System::Ioctl::*;
-#[cfg(windows)]
-use windows::Win32::System::Ioctl::{
-    DISK_GEOMETRY, GUID_DEVINTERFACE_DISK, IOCTL_DISK_GET_DRIVE_GEOMETRY,
-};
-#[cfg(windows)]
-use windows::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_REMOVABLE};
-#[cfg(windows)]
-use windows::core::PCWSTR;
 
+#[cfg(windows)]
+use {
+    crate::core::fs::get_drive_space,
+    crate::core::portable::{list_portable_devices_with_ids, make_portable_path},
+    std::ffi::OsString,
+    std::mem::size_of,
+    std::os::windows::ffi::{OsStrExt, OsStringExt},
+    windows::Win32::Devices::DeviceAndDriverInstallation::*,
+    windows::Win32::Foundation::*,
+    windows::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDiskFreeSpaceExW,
+        GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW, GetVolumePathNamesForVolumeNameW,
+        IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
+    },
+    windows::Win32::System::IO::DeviceIoControl,
+    windows::Win32::System::Ioctl::*,
+    windows::Win32::System::Ioctl::{
+        DISK_GEOMETRY, GUID_DEVINTERFACE_DISK, IOCTL_DISK_GET_DRIVE_GEOMETRY,
+    },
+    windows::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_REMOVABLE},
+    windows::core::PCWSTR,
+};
 // Cache for drive information to avoid expensive enumeration on every call
+
 struct DriveCache {
     drives: Vec<DriveInfo>,
     last_update: Instant,

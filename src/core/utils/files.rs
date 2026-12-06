@@ -1,47 +1,38 @@
 use crossbeam_channel::Sender;
 use std::collections::HashMap;
 use std::collections::HashSet;
-#[cfg(windows)]
-use std::ffi::{OsStr, OsString};
 use std::fs::{copy, create_dir_all, read_dir};
-#[cfg(windows)]
-use std::mem::size_of;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-#[cfg(windows)]
-use std::sync::atomic::AtomicU32;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-#[cfg(windows)]
-use windows::Win32::Foundation::HWND;
-#[cfg(windows)]
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
-#[cfg(windows)]
-use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
-#[cfg(windows)]
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
-};
-#[cfg(windows)]
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-#[cfg(windows)]
-use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, IContextMenu,
-    IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, IShellLinkW,
-    SHCreateItemFromIDList, SHFILEINFOW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
-    SIGDN_FILESYSPATH, SLGP_RAWPATH,
-};
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-#[cfg(windows)]
-use windows::core::{Error, HRESULT, Interface, PCSTR, PCWSTR, PWSTR, Ref, implement};
 
+#[cfg(windows)]
+use {
+    std::ffi::{OsStr, OsString},
+    std::mem::size_of,
+    std::os::windows::ffi::OsStrExt,
+    std::os::windows::ffi::OsStringExt,
+    std::sync::atomic::AtomicU32,
+    windows::Win32::Foundation::HWND,
+    windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL,
+    windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW,
+    windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
+    },
+    windows::Win32::UI::Shell::Common::ITEMIDLIST,
+    windows::Win32::UI::Shell::{
+        BHID_SFUIObject, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, IContextMenu,
+        IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, IShellLinkW,
+        SHCreateItemFromIDList, SHFILEINFOW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES,
+        SHGetFileInfoW, SIGDN_FILESYSPATH, SLGP_RAWPATH,
+    },
+    windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+    windows::core::{Error, HRESULT, Interface, PCSTR, PCWSTR, PWSTR, Ref, implement},
+};
 /// Linux has no .lnk shortcuts; symlinks are the equivalent, and anything
 /// else has nothing to resolve.
+
 #[cfg(target_os = "linux")]
 pub fn resolve_shortcut_target(path: &Path) -> Option<PathBuf> {
     if path.is_symlink() {

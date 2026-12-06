@@ -2,17 +2,17 @@
 //! `IFileOperation` (undo support, progress, conflict UI); Linux does the
 //! filesystem operation directly.
 
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
 #[cfg(windows)]
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
-#[cfg(windows)]
-use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+use {
+    std::os::windows::ffi::OsStrExt,
+    windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance},
+    windows::Win32::UI::Shell::{
+        FILEOPERATION_FLAGS, FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
+    },
+    windows::core::{PCWSTR, Result},
 };
-#[cfg(windows)]
-use windows::core::{PCWSTR, Result};
 
 #[cfg(windows)]
 fn same_drive(a: &Path, b: &Path) -> bool {

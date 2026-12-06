@@ -1,7 +1,5 @@
 use crate::core::drives::{get_drive_infos, is_raw_physical_drive_path};
 use crate::core::fs::FileItem;
-#[cfg(windows)]
-use crate::core::fs::get_shell_item_metadata;
 use crate::core::fs::{MY_RECYCLE_BIN_PATH, parallel_directory_scan, scan_dir_async};
 use crate::core::i18n::I18n;
 use crate::core::indexer::{
@@ -12,8 +10,6 @@ use crate::core::utils::files::resolve_shortcut_target;
 use crate::core::utils::widgets::{loading_spinner, request_animation_frame};
 use crate::gui::MainWindow;
 use crate::gui::theme::{ThemeMode, ThemePalette, get_default_palette, set_palette};
-#[cfg(windows)]
-use crate::gui::utils::restore_paths_native;
 use crate::gui::utils::{
     ClipboardFileRead, FileOpKind, FileOpProgress, SortColumn, SortKey, directory_child_paths,
     file_op_async, is_clipboard_cut, read_clipboard_files, selection_paths_after_paste,
@@ -41,25 +37,25 @@ use crossbeam_channel::Receiver;
 use crossbeam_channel::{Sender, unbounded};
 use eframe::egui;
 use std::ffi::OsStr;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
 #[cfg(windows)]
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-#[cfg(windows)]
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-#[cfg(windows)]
-use windows::Win32::UI::Shell::{
-    IShellItem, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+use {
+    crate::core::fs::get_shell_item_metadata,
+    crate::gui::utils::restore_paths_native,
+    std::os::windows::ffi::OsStrExt,
+    windows::Win32::Foundation::{LPARAM, WPARAM},
+    windows::Win32::UI::Shell::Common::ITEMIDLIST,
+    windows::Win32::UI::Shell::{
+        IShellItem, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
+    },
+    windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOW, SW_SHOWNORMAL, WM_CLOSE},
+    windows::{Win32::System::Com::*, Win32::UI::Shell::*, core::*},
 };
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOW, SW_SHOWNORMAL, WM_CLOSE};
-#[cfg(windows)]
-use windows::{Win32::System::Com::*, Win32::UI::Shell::*, core::*};
 
 pub(crate) fn default_column_state(settings: &AppSettings) -> ItemViewerColumnState {
     ItemViewerColumnState::from_saved_orders(

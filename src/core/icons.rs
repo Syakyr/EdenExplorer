@@ -2,10 +2,6 @@ use crate::core::portable;
 use crate::gui::icon_system::AppIcon;
 use crossbeam_channel::{Sender, unbounded};
 use eframe::egui;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
-#[cfg(windows)]
-use std::thread;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -14,28 +10,31 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+
 #[cfg(windows)]
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
-    GetObjectW, HGDIOBJ, ReleaseDC,
-};
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::HICON;
-#[cfg(windows)]
-use windows::{
-    Win32::{
-        Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
-        UI::{
-            Controls::IImageList,
-            Shell::{
-                SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHGSI_ICON,
-                SHGSI_LARGEICON, SHGetFileInfoW, SHGetImageList, SHGetStockIconInfo,
-                SHIL_EXTRALARGE, SHSTOCKICONINFO, SIID_DRIVEUNKNOWN,
-            },
-            WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO},
-        },
+use {
+    std::os::windows::ffi::OsStrExt,
+    std::thread,
+    windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC,
+        GetDIBits, GetObjectW, HGDIOBJ, ReleaseDC,
     },
-    core::PCWSTR,
+    windows::Win32::UI::WindowsAndMessaging::HICON,
+    windows::{
+        Win32::{
+            Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
+            UI::{
+                Controls::IImageList,
+                Shell::{
+                    SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SHGSI_ICON,
+                    SHGSI_LARGEICON, SHGetFileInfoW, SHGetImageList, SHGetStockIconInfo,
+                    SHIL_EXTRALARGE, SHSTOCKICONINFO, SIID_DRIVEUNKNOWN,
+                },
+                WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO},
+            },
+        },
+        core::PCWSTR,
+    },
 };
 
 struct IconRequest {

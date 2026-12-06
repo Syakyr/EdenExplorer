@@ -7,23 +7,24 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
 #[cfg(windows)]
-use windows::Win32::Foundation::SIZE;
-#[cfg(windows)]
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, GetDIBits, HBITMAP,
+use {
+    windows::Win32::Foundation::SIZE,
+    windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, GetDIBits, HBITMAP,
+    },
+    windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        CoUninitialize,
+    },
+    windows::Win32::UI::Shell::{
+        ISharedBitmap, IShellItem, IThumbnailCache, LocalThumbnailCache,
+        SHCreateItemFromParsingName, WTS_CACHEFLAGS, WTS_EXTRACT, WTS_FLAGS, WTS_INCACHEONLY,
+        WTS_THUMBNAILID,
+    },
+    windows::core::{Error, HRESULT, HSTRING, Result},
 };
-#[cfg(windows)]
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
-};
-#[cfg(windows)]
-use windows::Win32::UI::Shell::{
-    ISharedBitmap, IShellItem, IThumbnailCache, LocalThumbnailCache, SHCreateItemFromParsingName,
-    WTS_CACHEFLAGS, WTS_EXTRACT, WTS_FLAGS, WTS_INCACHEONLY, WTS_THUMBNAILID,
-};
-#[cfg(windows)]
-use windows::core::{Error, HRESULT, HSTRING, Result};
 
 pub const THUMBNAIL_SOURCE_SIZE: u32 = 256;
 

@@ -2,21 +2,20 @@ use crate::core::fs::FileItem;
 use crossbeam_channel::Sender;
 use std::collections::HashMap;
 use std::ffi::OsStr;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::RwLock;
+
 #[cfg(windows)]
-use windows::Win32::Devices::PortableDevices::*;
-#[cfg(windows)]
-use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE};
-#[cfg(windows)]
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
-    CoInitializeEx, CoTaskMemFree, CoUninitialize,
+use {
+    std::os::windows::ffi::OsStrExt,
+    windows::Win32::Devices::PortableDevices::*,
+    windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE},
+    windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
+        CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    },
+    windows::core::{GUID, HSTRING, PCWSTR, PWSTR},
 };
-#[cfg(windows)]
-use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 pub const PORTABLE_PREFIX: &str = "portable://";
 const PORTABLE_ROOT_OBJECT_ID: &str = "DEVICE";

@@ -2,40 +2,30 @@ use crate::core::fs::{MY_PC_PATH, MY_RECYCLE_BIN_PATH};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
-#[cfg(windows)]
-use std::ffi::c_void;
-#[cfg(windows)]
-use std::mem::size_of;
-#[cfg(windows)]
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
-#[cfg(windows)]
-use std::thread;
-#[cfg(windows)]
-use std::time::Duration;
 use unic_langid::LanguageIdentifier;
+
 #[cfg(windows)]
-use windows::Win32::Foundation::CloseHandle;
-#[cfg(windows)]
-use windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
-#[cfg(windows)]
-use windows::Win32::Foundation::HANDLE;
-#[cfg(windows)]
-use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM};
-#[cfg(windows)]
-use windows::Win32::Globalization::GetUserDefaultUILanguage;
-#[cfg(windows)]
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-#[cfg(windows)]
-use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, SW_RESTORE, SendMessageW, SetForegroundWindow, ShowWindow, WM_COPYDATA,
+use {
+    std::ffi::c_void,
+    std::mem::size_of,
+    std::os::windows::ffi::OsStrExt,
+    std::thread,
+    std::time::Duration,
+    windows::Win32::Foundation::CloseHandle,
+    windows::Win32::Foundation::ERROR_ALREADY_EXISTS,
+    windows::Win32::Foundation::HANDLE,
+    windows::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM},
+    windows::Win32::Globalization::GetUserDefaultUILanguage,
+    windows::Win32::System::DataExchange::COPYDATASTRUCT,
+    windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex},
+    windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SW_RESTORE, SendMessageW, SetForegroundWindow, ShowWindow, WM_COPYDATA,
+    },
+    windows::core::PCWSTR,
 };
-#[cfg(windows)]
-use windows::core::PCWSTR;
 
 #[derive(RustEmbed)]
 #[folder = "locales/"]
