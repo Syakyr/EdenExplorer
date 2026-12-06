@@ -2,15 +2,20 @@ use crate::core::fs::FileItem;
 use crossbeam_channel::Sender;
 use std::collections::HashMap;
 use std::ffi::OsStr;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::RwLock;
+#[cfg(windows)]
 use windows::Win32::Devices::PortableDevices::*;
+#[cfg(windows)]
 use windows::Win32::Foundation::{PROPERTYKEY, RPC_E_CHANGED_MODE};
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoCreateInstance,
     CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
+#[cfg(windows)]
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 pub const PORTABLE_PREFIX: &str = "portable://";
@@ -137,6 +142,12 @@ pub fn build_breadcrumb_segments(path: &PathBuf) -> Option<Vec<(String, PathBuf)
     Some(segments)
 }
 
+/// MTP/WPD portable devices are a Windows shell concept; Linux has no
+/// counterpart here, so virtual portable paths simply scan empty.
+#[cfg(target_os = "linux")]
+pub fn scan_portable_async(_path: PathBuf, _tx: Sender<FileItem>) {}
+
+#[cfg(windows)]
 pub fn scan_portable_async(path: PathBuf, tx: Sender<FileItem>) {
     std::thread::spawn(move || {
         let mut should_uninit = false;
@@ -237,6 +248,12 @@ pub fn scan_portable_async(path: PathBuf, tx: Sender<FileItem>) {
     });
 }
 
+#[cfg(target_os = "linux")]
+pub fn list_portable_devices_with_ids() -> Vec<(String, String)> {
+    Vec::new()
+}
+
+#[cfg(windows)]
 pub fn list_portable_devices_with_ids() -> Vec<(String, String)> {
     let mut devices = Vec::new();
 
@@ -306,6 +323,7 @@ pub fn list_portable_devices_with_ids() -> Vec<(String, String)> {
     devices
 }
 
+#[cfg(windows)]
 fn open_device(device_id: &str) -> Option<IPortableDevice> {
     unsafe {
         let device: IPortableDevice =
@@ -325,6 +343,7 @@ fn open_device(device_id: &str) -> Option<IPortableDevice> {
     }
 }
 
+#[cfg(windows)]
 fn get_string_value(values: &IPortableDeviceValues, key: &PROPERTYKEY) -> Option<String> {
     if let Ok(value) = unsafe { values.GetStringValue(key) } {
         if value.is_null() {
@@ -340,6 +359,7 @@ fn get_string_value(values: &IPortableDeviceValues, key: &PROPERTYKEY) -> Option
     }
 }
 
+#[cfg(windows)]
 fn enumerate_portable_children(
     content: &IPortableDeviceContent,
     props: &IPortableDeviceProperties,
@@ -440,14 +460,17 @@ fn enumerate_portable_children(
     }
 }
 
+#[cfg(windows)]
 fn get_guid_value(values: &IPortableDeviceValues, key: &PROPERTYKEY) -> Option<GUID> {
     unsafe { values.GetGuidValue(key).ok() }
 }
 
+#[cfg(windows)]
 fn get_u64_value(values: &IPortableDeviceValues, key: &PROPERTYKEY) -> Option<u64> {
     unsafe { values.GetUnsignedLargeIntegerValue(key).ok() }
 }
 
+#[cfg(windows)]
 unsafe fn pwstr_to_string(pw: PWSTR) -> String {
     let mut len = 0usize;
     let mut ptr = pw.0;
@@ -495,6 +518,7 @@ fn decode_component(input: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
+#[cfg(windows)]
 fn wide_z(s: &str) -> Vec<u16> {
     OsStr::new(s)
         .encode_wide()

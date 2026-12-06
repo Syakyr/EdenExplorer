@@ -36,6 +36,7 @@ use crate::gui::windows::windowsoverrides::{
     CAPTION_CONTROLS_WIDTH, TITLE_BAR_HEIGHT, apply_window_override, apply_window_theme,
     consume_clipboard_dirty, handle_draw_windows_buttons, install_wndproc, set_window_position,
 };
+use crate::platform::WindowHandle;
 use eframe::egui;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -43,9 +44,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
-use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::Foundation::{POINT, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::ClientToScreen;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos};
 
 pub struct MainWindow {
@@ -63,7 +66,7 @@ pub struct MainWindow {
     pub(crate) external_drag_to_internal_hover: bool,
     pub(crate) dropped_files_pending_ui_refresh: bool,
     pub(crate) shutdown: Arc<AtomicBool>,
-    pub(crate) hwnd: Option<HWND>,
+    pub(crate) hwnd: Option<WindowHandle>,
     pub(crate) display_file_explorer: bool,
     pub(crate) sidebar_collapsed: bool,
 
@@ -387,10 +390,10 @@ impl eframe::App for MainWindow {
                     }
                 }
 
-                self.dragdrop = Some(Box::new(
-                    crate::gui::windows::dragdrop::WindowsDragDropBackend::new(Some(hwnd)),
-                ));
-            } else {
+                self.dragdrop = Some(crate::gui::windows::dragdrop::new_backend(Some(hwnd)));
+            } else if crate::platform::custom_chrome() {
+                // Only a real problem where Eden draws its own chrome; the
+                // Linux backend never produces a handle.
                 eprintln!("Failed to get HWND on first frame");
             }
         }
@@ -1168,31 +1171,41 @@ impl eframe::App for MainWindow {
         let primary_drag_active = self.tabs[self.active_tab].primary_view.drag_state.active;
         if pending_action.is_none() && primary_drag_active && !native_drag_active {
             let pointer_inside = if let Some(hwnd) = self.hwnd {
-                unsafe {
-                    let mut screen_pt = POINT::default();
-                    if GetCursorPos(&mut screen_pt).is_err() {
-                        false
-                    } else {
-                        let mut client_rect = RECT::default();
-                        if GetClientRect(hwnd, &mut client_rect).is_err() {
+                #[cfg(windows)]
+                {
+                    unsafe {
+                        let mut screen_pt = POINT::default();
+                        if GetCursorPos(&mut screen_pt).is_err() {
                             false
                         } else {
-                            let mut top_left = POINT {
-                                x: client_rect.left,
-                                y: client_rect.top,
-                            };
-                            let mut bottom_right = POINT {
-                                x: client_rect.right,
-                                y: client_rect.bottom,
-                            };
-                            let _ = ClientToScreen(hwnd, &mut top_left);
-                            let _ = ClientToScreen(hwnd, &mut bottom_right);
-                            screen_pt.x >= top_left.x
-                                && screen_pt.x < bottom_right.x
-                                && screen_pt.y >= top_left.y
-                                && screen_pt.y < bottom_right.y
+                            let mut client_rect = RECT::default();
+                            if GetClientRect(hwnd, &mut client_rect).is_err() {
+                                false
+                            } else {
+                                let mut top_left = POINT {
+                                    x: client_rect.left,
+                                    y: client_rect.top,
+                                };
+                                let mut bottom_right = POINT {
+                                    x: client_rect.right,
+                                    y: client_rect.bottom,
+                                };
+                                let _ = ClientToScreen(hwnd, &mut top_left);
+                                let _ = ClientToScreen(hwnd, &mut bottom_right);
+                                screen_pt.x >= top_left.x
+                                    && screen_pt.x < bottom_right.x
+                                    && screen_pt.y >= top_left.y
+                                    && screen_pt.y < bottom_right.y
+                            }
                         }
                     }
+                }
+                #[cfg(not(windows))]
+                {
+                    // No Win32 client rect to test against; treat the
+                    // pointer as inside.
+                    let _ = hwnd;
+                    true
                 }
             } else {
                 true

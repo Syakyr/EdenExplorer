@@ -19,12 +19,12 @@ use crate::gui::windows::containers::structs::{
     DragState, ExplorerState, GalleryState, GalleryThumbnailSize, RenameState,
 };
 use crate::gui::windows::structs::{SettingsWindow, ThemeCustomizer};
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::containers::{Popup, PopupCloseBehavior};
 use egui::{FontFamily, FontId};
 use std::collections::HashSet;
 use std::path::PathBuf;
-use windows::Win32::Foundation::HWND;
 
 const LABEL_HEIGHT: f32 = 34.0;
 const TOOLBAR_HEIGHT: f32 = 24.0;
@@ -56,7 +56,7 @@ pub fn draw_gallery_view(
     hovered_drop_target_rect_out: &mut Option<egui::Rect>,
     _theme_customizer_window: &mut ThemeCustomizer,
     settings_window: &mut SettingsWindow,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     modal_input_blocked: bool,
     is_focused: bool,
     active_tab_id: u64,

@@ -1,5 +1,7 @@
 use crate::core::drives::{get_drive_infos, is_raw_physical_drive_path};
-use crate::core::fs::{FileItem, get_shell_item_metadata};
+use crate::core::fs::FileItem;
+#[cfg(windows)]
+use crate::core::fs::get_shell_item_metadata;
 use crate::core::fs::{MY_RECYCLE_BIN_PATH, parallel_directory_scan, scan_dir_async};
 use crate::core::i18n::I18n;
 use crate::core::indexer::{
@@ -10,10 +12,12 @@ use crate::core::utils::files::resolve_shortcut_target;
 use crate::core::utils::widgets::{loading_spinner, request_animation_frame};
 use crate::gui::MainWindow;
 use crate::gui::theme::{ThemeMode, ThemePalette, get_default_palette, set_palette};
+#[cfg(windows)]
+use crate::gui::utils::restore_paths_native;
 use crate::gui::utils::{
     ClipboardFileRead, FileOpKind, FileOpProgress, SortColumn, SortKey, directory_child_paths,
-    file_op_async, is_clipboard_cut, read_clipboard_files, restore_paths_native,
-    selection_paths_after_paste, set_clipboard_files, show_copy_move_dialog, sort_files_by_keys,
+    file_op_async, is_clipboard_cut, read_clipboard_files, selection_paths_after_paste,
+    set_clipboard_files, show_copy_move_dialog, sort_files_by_keys,
 };
 use crate::gui::windows::about::draw_about_window;
 use crate::gui::windows::containers::enums::{
@@ -37,18 +41,24 @@ use crossbeam_channel::Receiver;
 use crossbeam_channel::{Sender, unbounded};
 use eframe::egui;
 use std::ffi::OsStr;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{
     IShellItem, SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, SW_SHOW, SW_SHOWNORMAL, WM_CLOSE};
+#[cfg(windows)]
 use windows::{Win32::System::Com::*, Win32::UI::Shell::*, core::*};
 
 pub(crate) fn default_column_state(settings: &AppSettings) -> ItemViewerColumnState {
@@ -785,6 +795,64 @@ impl MainWindow {
         }
     }
 
+    /// Linux: freedesktop trash listing. Deleted-date and original-location
+    /// columns stay empty until .trashinfo parsing lands.
+    #[cfg(target_os = "linux")]
+    pub fn load_recycle_bin_view(&mut self, side: SplitSide) {
+        let mut recycle_items = Vec::new();
+
+        if let Some(dir) = crate::core::fs::trash_files_dir() {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                let date_style = self.settings_window.current_settings.date_style;
+                let time_format_24h = self.settings_window.current_settings.time_format_24h;
+
+                for entry in entries.flatten() {
+                    let Ok(meta) = entry.metadata() else {
+                        continue;
+                    };
+
+                    let is_dir = meta.is_dir();
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let modified_time_raw = meta
+                        .modified()
+                        .ok()
+                        .and_then(crate::core::fs::unix_to_filetime);
+                    let created_time_raw = meta
+                        .created()
+                        .ok()
+                        .and_then(crate::core::fs::unix_to_filetime);
+
+                    recycle_items.push(FileItem::new(
+                        name,
+                        entry.path(),
+                        is_dir,
+                        false,
+                        None,
+                        if is_dir { None } else { Some(meta.len()) },
+                        modified_time_raw.and_then(|ft| {
+                            crate::core::fs::filetime_to_string(ft, date_style, time_format_24h)
+                        }),
+                        created_time_raw.and_then(|ft| {
+                            crate::core::fs::filetime_to_string(ft, date_style, time_format_24h)
+                        }),
+                        None,
+                        modified_time_raw,
+                        created_time_raw,
+                        None,
+                        None,
+                    ));
+                }
+            }
+        }
+
+        let sort_keys = self.active_tab().view(side).sort_keys.clone();
+        let tag_counts = self.tag_counts_for_sort_keys(&sort_keys);
+        let view = self.active_tab_mut().view_mut(side);
+        view.files = recycle_items;
+        sort_files_by_keys(&mut view.files, &sort_keys, &tag_counts);
+    }
+
+    #[cfg(windows)]
     pub fn load_recycle_bin_view(&mut self, side: SplitSide) {
         use windows::Win32::System::SystemServices::{SFGAO_FOLDER, SFGAO_HIDDEN};
         use windows::Win32::UI::Shell::{
@@ -1133,8 +1201,15 @@ impl MainWindow {
                         .collect()
                 };
 
+                #[cfg(windows)]
                 if let Err(e) = restore_paths_native(recycle_bin_pidls) {
                     eprintln!("Recycle bin restore failed: {:?}", e);
+                }
+
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = recycle_bin_pidls;
+                    eprintln!("Recycle bin restore is not implemented on Linux yet");
                 }
 
                 self.load_path();
@@ -1202,7 +1277,7 @@ impl MainWindow {
                 let allow_undo = !permanent && !self.current_nav().is_recycle_bin();
                 let (tx, rx) = unbounded();
                 let cancel = Arc::new(AtomicBool::new(false));
-                let owner_hwnd = self.hwnd.map(|h| h.0 as isize).unwrap_or(0);
+                let owner_hwnd = crate::platform::window_handle_value(self.hwnd);
                 let notify: Arc<dyn Fn() + Send + Sync> =
                     Arc::new(crate::gui::windows::windowsoverrides::request_animation_frame);
 
@@ -1253,7 +1328,7 @@ impl MainWindow {
 
         let (tx, rx) = unbounded();
         let cancel = Arc::new(AtomicBool::new(false));
-        let owner_hwnd = self.hwnd.map(|h| h.0 as isize).unwrap_or(0);
+        let owner_hwnd = crate::platform::window_handle_value(self.hwnd);
         let notify: Arc<dyn Fn() + Send + Sync> =
             Arc::new(crate::gui::windows::windowsoverrides::request_animation_frame);
 
@@ -1303,6 +1378,7 @@ impl MainWindow {
             return;
         }
 
+        #[cfg(windows)]
         if let Some(data_object) = create_data_object(paths) {
             unsafe {
                 let _ = SHMultiFileProperties(&data_object, 0);
@@ -1310,6 +1386,12 @@ impl MainWindow {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn open_properties(&self, _path: &Path) {
+        // The shell properties dialog has no Linux counterpart yet.
+    }
+
+    #[cfg(windows)]
     pub fn open_properties(&self, path: &Path) {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
         let verb: Vec<u16> = OsStr::new("properties")
@@ -1446,16 +1528,24 @@ impl MainWindow {
 
     pub fn handle_draw_update_window(&mut self, ctx: &egui::Context, palette: &ThemePalette) {
         if let Some(url) = draw_update_window(&self.i18n, ctx, &mut self.update_window, palette) {
-            let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-            unsafe {
-                let _ = ShellExecuteW(
-                    None,
-                    PCWSTR::null(),
-                    PCWSTR(wide_url.as_ptr()),
-                    PCWSTR::null(),
-                    PCWSTR::null(),
-                    SW_SHOWNORMAL,
-                );
+            #[cfg(windows)]
+            {
+                let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+                unsafe {
+                    let _ = ShellExecuteW(
+                        None,
+                        PCWSTR::null(),
+                        PCWSTR(wide_url.as_ptr()),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    );
+                }
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                let _ = std::process::Command::new("xdg-open").arg(url).spawn();
             }
         }
     }
@@ -1970,11 +2060,17 @@ impl MainWindow {
             }
 
             if action.exit {
+                #[cfg(windows)]
                 if let Some(hwnd) = self.hwnd {
                     unsafe {
                         let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                     }
                 }
+
+                #[cfg(target_os = "linux")]
+                crate::gui::windows::windowsoverrides::with_egui_ctx(|ctx| {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                });
             }
             if action.toggle_file_explorer {
                 self.display_file_explorer = !self.display_file_explorer;
@@ -2357,6 +2453,7 @@ impl MainWindow {
     }
 }
 
+#[cfg(windows)]
 unsafe fn pwstr_to_string(pw: windows::core::PWSTR) -> String {
     let mut len = 0usize;
     let mut ptr = pw.0;
@@ -2384,6 +2481,15 @@ fn tab_index_for_id(mut tab_ids: impl Iterator<Item = u64>, id: u64) -> Option<u
 
 /// Renames `source` to `new_name` within its parent. Shell failures (for example
 /// the file was removed by another process) are returned instead of panicking.
+#[cfg(target_os = "linux")]
+fn rename_item_via_shell(source: &Path, new_name: &str) -> Result<(), String> {
+    let parent = source
+        .parent()
+        .ok_or_else(|| "source has no parent directory".to_string())?;
+    std::fs::rename(source, parent.join(new_name)).map_err(|e| e.to_string())
+}
+
+#[cfg(windows)]
 fn rename_item_via_shell(source: &Path, new_name: &str) -> windows::core::Result<()> {
     unsafe {
         let file_op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
@@ -2407,6 +2513,25 @@ fn rename_item_via_shell(source: &Path, new_name: &str) -> windows::core::Result
 
 /// Moves `sources` into `target_dir`. A source that vanished after the drag started
 /// is skipped; a target that cannot be resolved fails the whole call.
+#[cfg(target_os = "linux")]
+fn move_items_via_shell(sources: &[PathBuf], target_dir: &Path) -> Result<Vec<PathBuf>, String> {
+    if !target_dir.is_dir() {
+        return Err(format!("{} is not a directory", target_dir.display()));
+    }
+
+    let mut moved_sources = Vec::new();
+    for source in sources {
+        // A source that vanished after the drag started is skipped.
+        if !source.exists() {
+            continue;
+        }
+        crate::core::utils::files::move_one(source, target_dir).map_err(|e| e.to_string())?;
+        moved_sources.push(source.clone());
+    }
+    Ok(moved_sources)
+}
+
+#[cfg(windows)]
 fn move_items_via_shell(
     sources: &[PathBuf],
     target_dir: &Path,
@@ -2447,6 +2572,7 @@ fn move_items_via_shell(
 #[cfg(test)]
 #[path = "../../../tests/unit/tabs_and_shell.rs"]
 mod tests;
+#[cfg(windows)]
 fn split_parent(paths: &[PathBuf]) -> Option<(PathBuf, Vec<PathBuf>)> {
     if paths.is_empty() {
         return None;
@@ -2467,6 +2593,7 @@ fn split_parent(paths: &[PathBuf]) -> Option<(PathBuf, Vec<PathBuf>)> {
     Some((parent, children))
 }
 
+#[cfg(windows)]
 pub fn create_data_object(paths: &[PathBuf]) -> Option<IDataObject> {
     let (parent, children) = split_parent(paths)?;
 
@@ -2891,40 +3018,53 @@ pub fn handle_pending_actions(pending_action: Option<ItemViewerAction>, explorer
                         continue;
                     }
 
-                    let wide_path: Vec<u16> = path
-                        .as_os_str()
-                        .encode_wide()
-                        .chain(std::iter::once(0))
-                        .collect();
-                    // Pass the item's containing directory to the launched
-                    // process. This is especially important for scripts:
-                    // `%CD%` should refer to the folder the user opened the
-                    // script from, rather than Eden Explorer's startup
-                    // directory.
-                    let wide_working_dir = path.parent().map(|parent| {
-                        parent
+                    #[cfg(windows)]
+                    {
+                        let wide_path: Vec<u16> = path
                             .as_os_str()
                             .encode_wide()
                             .chain(std::iter::once(0))
-                            .collect::<Vec<u16>>()
-                    });
-                    let working_dir = wide_working_dir
-                        .as_ref()
-                        .map_or(PCWSTR::null(), |directory| PCWSTR(directory.as_ptr()));
+                            .collect();
+                        // Pass the item's containing directory to the launched
+                        // process. This is especially important for scripts:
+                        // `%CD%` should refer to the folder the user opened the
+                        // script from, rather than Eden Explorer's startup
+                        // directory.
+                        let wide_working_dir = path.parent().map(|parent| {
+                            parent
+                                .as_os_str()
+                                .encode_wide()
+                                .chain(std::iter::once(0))
+                                .collect::<Vec<u16>>()
+                        });
+                        let working_dir = wide_working_dir
+                            .as_ref()
+                            .map_or(PCWSTR::null(), |directory| PCWSTR(directory.as_ptr()));
 
-                    unsafe {
-                        let result = ShellExecuteW(
-                            None,
-                            PCWSTR::null(),
-                            PCWSTR(wide_path.as_ptr()),
-                            PCWSTR::null(),
-                            working_dir,
-                            SW_SHOWNORMAL,
-                        );
+                        unsafe {
+                            let result = ShellExecuteW(
+                                None,
+                                PCWSTR::null(),
+                                PCWSTR(wide_path.as_ptr()),
+                                PCWSTR::null(),
+                                working_dir,
+                                SW_SHOWNORMAL,
+                            );
 
-                        if result.0 <= std::ptr::null_mut() {
-                            eprintln!("Failed to open file: {}", path.display());
+                            if result.0 <= std::ptr::null_mut() {
+                                eprintln!("Failed to open file: {}", path.display());
+                            }
                         }
+                    }
+
+                    #[cfg(target_os = "linux")]
+                    {
+                        // The containing directory matters for scripts, same
+                        // as the Windows working_dir argument.
+                        let _ = std::process::Command::new("xdg-open")
+                            .arg(&path)
+                            .current_dir(path.parent().unwrap_or(Path::new("/")))
+                            .spawn();
                     }
                 }
             }
@@ -3369,6 +3509,10 @@ mod performance_tests {
         assert!(!font_needs_reload(&mut applied, "Arial"));
     }
 
+    #[cfg(target_os = "linux")]
+    fn init_com() {}
+
+    #[cfg(windows)]
     fn init_com() {
         // Shell calls need COM on the test thread; the app does this in main.rs.
         unsafe {

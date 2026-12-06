@@ -2,7 +2,10 @@ use crate::core::portable;
 use crate::gui::icon_system::AppIcon;
 use crossbeam_channel::{Sender, unbounded};
 use eframe::egui;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
+use std::thread;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -10,13 +13,15 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
-    thread,
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS, DeleteObject, GetDC, GetDIBits,
     GetObjectW, HGDIOBJ, ReleaseDC,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::HICON;
+#[cfg(windows)]
 use windows::{
     Win32::{
         Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL},
@@ -50,6 +55,20 @@ pub struct IconCache {
 }
 
 impl IconCache {
+    /// Shell icon extraction (system image list) is Windows-only; on Linux
+    /// the cache stays empty and the UI falls back to its built-in glyphs.
+    #[cfg(target_os = "linux")]
+    pub fn new(_ctx: egui::Context) -> Self {
+        let (tx, _rx) = unbounded::<IconRequest>();
+        Self {
+            textures: Arc::new(Mutex::new(HashMap::new())),
+            icon_indices: Arc::new(Mutex::new(HashMap::new())),
+            sender: tx,
+            generation: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    #[cfg(windows)]
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = unbounded::<IconRequest>();
         let textures = Arc::new(Mutex::new(HashMap::new()));
@@ -213,6 +232,7 @@ fn is_drive_root(path: &Path) -> bool {
     s.len() >= 3 && s.ends_with(":\\") && path.parent().is_none()
 }
 
+#[cfg(windows)]
 fn get_icon_index_for_key(key: &str, path: &Path, is_dir: bool) -> Option<i32> {
     let wide: Vec<u16>;
     let mut flags = SHGFI_SYSICONINDEX;
@@ -255,10 +275,12 @@ fn get_icon_index_for_key(key: &str, path: &Path, is_dir: bool) -> Option<i32> {
     }
 }
 
+#[cfg(windows)]
 fn get_icon_from_list(list: &IImageList, index: i32) -> Option<HICON> {
     unsafe { list.GetIcon(index, 0).ok() }
 }
 
+#[cfg(windows)]
 fn get_portable_device_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
     unsafe {
         let mut info = SHSTOCKICONINFO::default();
@@ -275,6 +297,7 @@ fn get_portable_device_icon_rgba() -> Option<(Vec<u8>, u32, u32)> {
     }
 }
 
+#[cfg(windows)]
 fn icon_to_rgba(icon: HICON) -> Option<(Vec<u8>, u32, u32)> {
     unsafe {
         let mut icon_info = ICONINFO::default();

@@ -1,3 +1,7 @@
+//! Windows shell context menu backend: COM `IContextMenu` verbs mirrored
+//! into a neutral item tree, plus native popup display.
+
+use super::{ShellContextMenuItem, ShellMenuError, ShellMenuResult};
 use std::fs::read_dir;
 use std::mem::{ManuallyDrop, size_of};
 use std::os::windows::ffi::OsStrExt;
@@ -27,15 +31,6 @@ const CONTEXT_MENU_ID_MAX: u32 = 0x7FFF;
 static ACTIVE_SHELL_CONTEXT_MENU: AtomicPtr<ShellContextMenu> =
     AtomicPtr::new(std::ptr::null_mut());
 
-#[derive(Clone, Debug)]
-pub struct ShellContextMenuItem {
-    pub id: u32,
-    pub label: String,
-    pub disabled: bool,
-    pub children: Vec<ShellContextMenuItem>,
-    pub send_to_path: Option<PathBuf>,
-}
-
 pub struct ShellContextMenu {
     context_menu: IContextMenu,
     menu: HMENU,
@@ -47,7 +42,7 @@ pub struct ShellContextMenu {
 }
 
 impl ShellContextMenu {
-    pub fn for_paths(paths: &[PathBuf], hwnd: HWND) -> windows::core::Result<Self> {
+    pub fn for_paths(paths: &[PathBuf], hwnd: HWND) -> ShellMenuResult<Self> {
         let parent =
             shared_parent(paths).ok_or_else(|| Error::from(HRESULT(0x80004005u32 as i32)))?;
         let parent_pidl = pidl_from_path(&parent)?;
@@ -116,7 +111,7 @@ impl ShellContextMenu {
         &self.items
     }
 
-    pub fn invoke(&self, hwnd: HWND, id: u32) -> windows::core::Result<()> {
+    pub fn invoke(&self, hwnd: HWND, id: u32) -> ShellMenuResult<()> {
         let verb_offset = id.saturating_sub(self.id_base) as usize;
         let info = CMINVOKECOMMANDINFOEX {
             cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
@@ -132,15 +127,14 @@ impl ShellContextMenu {
             self.context_menu
                 .InvokeCommand(&info as *const _ as *const CMINVOKECOMMANDINFO)
         }
+        .map_err(ShellMenuError::from)
     }
 
-    pub fn invoke_item(
-        &self,
-        hwnd: HWND,
-        item: &ShellContextMenuItem,
-    ) -> windows::core::Result<()> {
+    pub fn invoke_item(&self, hwnd: HWND, item: &ShellContextMenuItem) -> ShellMenuResult<()> {
         if let Some(destination) = &item.send_to_path {
-            return self.invoke_send_to(hwnd, destination);
+            return self
+                .invoke_send_to(hwnd, destination)
+                .map_err(ShellMenuError::from);
         }
         self.invoke(hwnd, item.id)
     }
@@ -190,9 +184,9 @@ impl ShellContextMenu {
 
     /// Displays the complete shell-provided menu at the current pointer
     /// position and invokes the command selected by the user.
-    pub fn show_native(&self, hwnd: HWND) -> windows::core::Result<()> {
+    pub fn show_native(&self, hwnd: HWND) -> ShellMenuResult<()> {
         let mut point = windows::Win32::Foundation::POINT::default();
-        let result = self.with_active_message_handler(|| unsafe {
+        let result: ShellMenuResult<()> = self.with_active_message_handler(|| unsafe {
             windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point)?;
             let command = TrackPopupMenuEx(
                 self.menu,
@@ -208,7 +202,7 @@ impl ShellContextMenu {
             }
             Ok(())
         });
-        result
+        result.map_err(ShellMenuError::from)
     }
 
     fn with_active_message_handler<R>(&self, callback: impl FnOnce() -> R) -> R {

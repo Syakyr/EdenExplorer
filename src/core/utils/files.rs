@@ -1,32 +1,58 @@
 use crossbeam_channel::Sender;
 use std::collections::HashMap;
 use std::collections::HashSet;
+#[cfg(windows)]
 use std::ffi::{OsStr, OsString};
 use std::fs::{copy, create_dir_all, read_dir};
+#[cfg(windows)]
 use std::mem::size_of;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+#[cfg(windows)]
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::WIN32_FIND_DATAW;
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile, STGM_READ,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{
     BHID_SFUIObject, CMINVOKECOMMANDINFO, CMINVOKECOMMANDINFOEX, IContextMenu,
     IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, IShellLinkW,
     SHCreateItemFromIDList, SHFILEINFOW, SHGFI_TYPENAME, SHGFI_USEFILEATTRIBUTES, SHGetFileInfoW,
     SIGDN_FILESYSPATH, SLGP_RAWPATH,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+#[cfg(windows)]
 use windows::core::{Error, HRESULT, Interface, PCSTR, PCWSTR, PWSTR, Ref, implement};
 
+/// Linux has no .lnk shortcuts; symlinks are the equivalent, and anything
+/// else has nothing to resolve.
+#[cfg(target_os = "linux")]
+pub fn resolve_shortcut_target(path: &Path) -> Option<PathBuf> {
+    if path.is_symlink() {
+        std::fs::read_link(path).ok()
+    } else {
+        None
+    }
+}
+
 /// Resolve a Windows shortcut to the filesystem path it targets.
+#[cfg(windows)]
 pub fn resolve_shortcut_target(path: &Path) -> Option<PathBuf> {
     if !path
         .extension()
@@ -73,6 +99,31 @@ pub fn resolve_shortcut_target(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Linux has no shell type registry; a small extension map stands in.
+#[cfg(target_os = "linux")]
+pub fn get_file_type_name<'a>(ext: &str, cache: &'a mut HashMap<String, String>) -> &'a str {
+    use std::collections::hash_map::Entry;
+
+    match cache.entry(ext.to_string()) {
+        Entry::Occupied(entry) => entry.into_mut().as_str(),
+        Entry::Vacant(entry) => {
+            let kind = match ext.to_ascii_lowercase().trim_start_matches('.') {
+                "txt" | "md" | "text" => "Text Document",
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "tiff" => "Image",
+                "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => "Video",
+                "mp3" | "flac" | "wav" | "ogg" | "m4a" | "aac" => "Audio",
+                "pdf" => "PDF Document",
+                "zip" | "tar" | "gz" | "xz" | "bz2" | "7z" | "rar" | "zst" => "Archive",
+                "rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "hpp" | "java" | "go" | "sh"
+                | "rb" | "toml" | "json" | "yaml" | "yml" | "xml" | "html" | "css" => "Source Code",
+                _ => "File",
+            };
+            entry.insert(kind.to_string()).as_str()
+        }
+    }
+}
+
+#[cfg(windows)]
 pub fn get_file_type_name<'a>(ext: &str, cache: &'a mut HashMap<String, String>) -> &'a str {
     use std::collections::hash_map::Entry;
 
@@ -212,6 +263,7 @@ pub enum FileOpKind {
     Copy { dest: PathBuf },
 }
 
+#[cfg(windows)]
 #[implement(IFileOperationProgressSink)]
 struct FileOpProgressSink {
     tx: Sender<FileOpProgress>,
@@ -226,6 +278,7 @@ struct FileOpProgressSink {
     post_count: AtomicU32,
 }
 
+#[cfg(windows)]
 impl FileOpProgressSink {
     fn emit(&self, msg: FileOpProgress) {
         let _ = self.tx.send(msg);
@@ -270,11 +323,13 @@ impl FileOpProgressSink {
 
 /// A failed HRESULT from a progress-sink callback aborts the whole shell operation,
 /// which is how the Cancel button stops an in-flight delete.
+#[cfg(windows)]
 fn cancel_abort() -> windows::core::Result<()> {
     // HRESULT_FROM_WIN32(ERROR_CANCELLED)
     Err(Error::from(HRESULT(0x8007_04C7u32 as i32)))
 }
 
+#[cfg(windows)]
 fn shell_item_path(psiitem: Ref<'_, IShellItem>) -> Option<String> {
     let item = psiitem.ok().ok()?;
     let pwstr = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.ok()?;
@@ -283,6 +338,7 @@ fn shell_item_path(psiitem: Ref<'_, IShellItem>) -> Option<String> {
     if text.is_empty() { None } else { Some(text) }
 }
 
+#[cfg(windows)]
 unsafe fn pwstr_to_string(pw: PWSTR) -> String {
     if pw.0.is_null() {
         return String::new();
@@ -299,6 +355,7 @@ unsafe fn pwstr_to_string(pw: PWSTR) -> String {
     String::from_utf16_lossy(slice)
 }
 
+#[cfg(windows)]
 impl IFileOperationProgressSink_Impl for FileOpProgressSink_Impl {
     fn StartOperations(&self) -> windows::core::Result<()> {
         self.emit(FileOpProgress::Started);
@@ -447,6 +504,121 @@ impl IFileOperationProgressSink_Impl for FileOpProgressSink_Impl {
 /// preserved (we do not set `FOF_NOCONFIRMATION`). `owner_hwnd` is the raw pointer
 /// value of the window that should own any shell dialog (0 for none). Setting
 /// `cancel` aborts the operation at the next item boundary.
+/// Linux file operations: plain filesystem calls on a worker thread, with
+/// the same progress stream the UI already renders. Collision handling is
+/// last-writer-wins (the shell's confirmation dialog has no counterpart);
+/// "delete with undo" deletes permanently, the freedesktop trash move is a
+/// follow-up.
+#[cfg(target_os = "linux")]
+fn remove_tree(path: &Path) -> std::io::Result<()> {
+    if path.is_dir() {
+        for entry in read_dir(path)? {
+            remove_tree(&entry?.path())?;
+        }
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn copy_tree(src: &Path, dest: &Path) -> std::io::Result<()> {
+    if src.is_dir() {
+        create_dir_all(dest)?;
+        for entry in read_dir(src)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        copy(src, dest)?;
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn move_one(src: &Path, dest_dir: &Path) -> std::io::Result<()> {
+    let name = src
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("source has no file name"))?;
+    let dest = dest_dir.join(name);
+    match std::fs::rename(src, &dest) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            copy_tree(src, &dest)?;
+            remove_tree(src)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn copy_one(src: &Path, dest_dir: &Path) -> std::io::Result<()> {
+    let name = src
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("source has no file name"))?;
+    copy_tree(src, &dest_dir.join(name))
+}
+
+#[cfg(target_os = "linux")]
+pub fn file_op_async(
+    kind: FileOpKind,
+    sources: Vec<PathBuf>,
+    _owner_hwnd: isize,
+    tx: Sender<FileOpProgress>,
+    cancel: Arc<AtomicBool>,
+    notify: Arc<dyn Fn() + Send + Sync>,
+) {
+    if sources.is_empty() {
+        let _ = tx.send(FileOpProgress::Finished {
+            cancelled: false,
+            error: None,
+        });
+        notify();
+        return;
+    }
+
+    thread::spawn(move || {
+        let _ = tx.send(FileOpProgress::Started);
+        notify();
+
+        let total = sources.len() as u32;
+        let mut done = 0u32;
+        let mut error = None;
+        let mut cancelled = false;
+
+        for path in &sources {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break;
+            }
+
+            let _ = tx.send(FileOpProgress::Item {
+                name: path.display().to_string(),
+            });
+
+            let result = match &kind {
+                FileOpKind::Delete { .. } => remove_tree(path),
+                FileOpKind::Move { dest } => move_one(path, dest),
+                FileOpKind::Copy { dest } => copy_one(path, dest),
+            };
+
+            if let Err(e) = result {
+                error = Some(e.to_string());
+                break;
+            }
+
+            done += 1;
+            let _ = tx.send(FileOpProgress::Progress { total, done });
+            notify();
+        }
+
+        let _ = tx.send(FileOpProgress::Finished { cancelled, error });
+        notify();
+    });
+}
+
+#[cfg(windows)]
 pub fn file_op_async(
     kind: FileOpKind,
     sources: Vec<PathBuf>,
@@ -552,6 +724,7 @@ pub fn file_op_async(
     });
 }
 
+#[cfg(windows)]
 pub fn restore_paths_native(pidls: Vec<Vec<u8>>) -> windows::core::Result<()> {
     use windows::Win32::System::Com::{CoTaskMemAlloc, CoTaskMemFree};
 

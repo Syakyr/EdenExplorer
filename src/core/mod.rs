@@ -4,6 +4,7 @@ pub mod i18n;
 pub mod icons;
 pub mod indexer;
 pub mod launch;
+#[cfg(windows)]
 pub mod nvidia_profile;
 pub mod portable;
 pub mod utils;

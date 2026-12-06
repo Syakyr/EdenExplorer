@@ -7,17 +7,22 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(windows)]
 use windows::Win32::Foundation::SIZE;
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, GetDIBits, HBITMAP,
 };
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{
     ISharedBitmap, IShellItem, IThumbnailCache, LocalThumbnailCache, SHCreateItemFromParsingName,
     WTS_CACHEFLAGS, WTS_EXTRACT, WTS_FLAGS, WTS_INCACHEONLY, WTS_THUMBNAILID,
 };
+#[cfg(windows)]
 use windows::core::{Error, HRESULT, HSTRING, Result};
 
 pub const THUMBNAIL_SOURCE_SIZE: u32 = 256;
@@ -170,8 +175,10 @@ struct ThumbnailJob {
     path: PathBuf,
 }
 
+#[cfg(windows)]
 struct ComGuard;
 
+#[cfg(windows)]
 impl ComGuard {
     fn init() -> Result<Self> {
         unsafe {
@@ -181,6 +188,7 @@ impl ComGuard {
     }
 }
 
+#[cfg(windows)]
 impl Drop for ComGuard {
     fn drop(&mut self) {
         unsafe {
@@ -189,6 +197,18 @@ impl Drop for ComGuard {
     }
 }
 
+/// Windows prefers the shell thumbnail cache; Linux decodes image files
+/// directly with the `image` crate (videos get no thumbnail yet).
+#[cfg(target_os = "linux")]
+fn run_thumbnail_job(job: ThumbnailJob, tx: Sender<ThumbnailResult>) {
+    let image = decode_image_fallback(&job.path);
+    let _ = tx.send(ThumbnailResult {
+        key: job.key,
+        image: image.ok(),
+    });
+}
+
+#[cfg(windows)]
 fn run_thumbnail_job(job: ThumbnailJob, tx: Sender<ThumbnailResult>) {
     let image = extract_thumbnail(&job.path).or_else(|_| decode_image_fallback(&job.path));
     let _ = tx.send(ThumbnailResult {
@@ -197,6 +217,7 @@ fn run_thumbnail_job(job: ThumbnailJob, tx: Sender<ThumbnailResult>) {
     });
 }
 
+#[cfg(windows)]
 fn extract_thumbnail(path: &Path) -> Result<ThumbnailImage> {
     let _com = ComGuard::init()?;
 
@@ -220,11 +241,13 @@ fn extract_thumbnail(path: &Path) -> Result<ThumbnailImage> {
     Err(thumbnail_error("thumbnail unavailable"))
 }
 
+#[cfg(windows)]
 struct ExtractedThumbnail {
     image: ThumbnailImage,
     low_quality: bool,
 }
 
+#[cfg(windows)]
 fn get_thumbnail_with_flags(
     cache: &IThumbnailCache,
     shell_item: &IShellItem,
@@ -257,12 +280,14 @@ fn get_thumbnail_with_flags(
     Ok(ExtractedThumbnail { image, low_quality })
 }
 
+#[cfg(windows)]
 fn shared_bitmap_to_rgba(bitmap: &ISharedBitmap) -> Result<ThumbnailImage> {
     let size = unsafe { bitmap.GetSize()? };
     let hbitmap = unsafe { bitmap.GetSharedBitmap()? };
     hbitmap_to_rgba(hbitmap, size)
 }
 
+#[cfg(windows)]
 fn hbitmap_to_rgba(hbitmap: HBITMAP, size: SIZE) -> Result<ThumbnailImage> {
     let width = size.cx.max(0) as usize;
     let height = size.cy.max(0) as usize;
@@ -324,6 +349,7 @@ fn hbitmap_to_rgba(hbitmap: HBITMAP, size: SIZE) -> Result<ThumbnailImage> {
     })
 }
 
+#[cfg(windows)]
 fn decode_image_fallback(path: &Path) -> Result<ThumbnailImage> {
     let image = image::open(path).map_err(|_| thumbnail_error("fallback image decode failed"))?;
     let thumb = image.thumbnail(THUMBNAIL_SOURCE_SIZE, THUMBNAIL_SOURCE_SIZE);
@@ -336,6 +362,25 @@ fn decode_image_fallback(path: &Path) -> Result<ThumbnailImage> {
     })
 }
 
+#[cfg(target_os = "linux")]
+fn decode_image_fallback(path: &Path) -> Result<ThumbnailImage, String> {
+    let image = image::open(path).map_err(|_| thumbnail_error("fallback image decode failed"))?;
+    let thumb = image.thumbnail(THUMBNAIL_SOURCE_SIZE, THUMBNAIL_SOURCE_SIZE);
+    let rgba = thumb.to_rgba8();
+    let (width, height) = rgba.dimensions();
+
+    Ok(ThumbnailImage {
+        size: [width as usize, height as usize],
+        rgba: rgba.into_raw(),
+    })
+}
+
+#[cfg(windows)]
 fn thumbnail_error(message: &str) -> Error {
     Error::new(HRESULT(0x80004005u32 as i32), message)
+}
+
+#[cfg(target_os = "linux")]
+fn thumbnail_error(message: &str) -> String {
+    message.to_string()
 }

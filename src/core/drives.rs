@@ -1,26 +1,39 @@
+#[cfg(windows)]
 use crate::core::fs::get_drive_space;
+#[cfg(windows)]
 use crate::core::portable::{list_portable_devices_with_ids, make_portable_path};
+#[cfg(windows)]
 use std::ffi::OsString;
+#[cfg(windows)]
 use std::mem::size_of;
+#[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+#[cfg(windows)]
 use windows::Win32::Foundation::*;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
     FindFirstVolumeW, FindNextVolumeW, FindVolumeClose, GetDiskFreeSpaceExW, GetDriveTypeW,
     GetLogicalDrives, GetVolumeInformationW, GetVolumePathNamesForVolumeNameW,
     IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, OPEN_EXISTING,
 };
+#[cfg(windows)]
 use windows::Win32::System::IO::DeviceIoControl;
+#[cfg(windows)]
 use windows::Win32::System::Ioctl::*;
+#[cfg(windows)]
 use windows::Win32::System::Ioctl::{
     DISK_GEOMETRY, GUID_DEVINTERFACE_DISK, IOCTL_DISK_GET_DRIVE_GEOMETRY,
 };
+#[cfg(windows)]
 use windows::Win32::System::WindowsProgramming::{DRIVE_CDROM, DRIVE_REMOVABLE};
+#[cfg(windows)]
 use windows::core::PCWSTR;
 
 // Cache for drive information to avoid expensive enumeration on every call
@@ -70,6 +83,7 @@ pub struct RawDriveInfo {
 }
 
 // Returns all removable physical device paths
+#[cfg(windows)]
 fn list_removable_devices() -> Vec<String> {
     let mut devices = Vec::new();
 
@@ -152,6 +166,7 @@ fn list_removable_devices() -> Vec<String> {
 }
 
 /// Detect raw/unmounted drives (ISO sticks, Linux partitions, etc.)
+#[cfg(windows)]
 pub fn list_raw_drives() -> Vec<RawDriveInfo> {
     let mut drives = Vec::new();
 
@@ -240,6 +255,7 @@ pub fn list_raw_drives() -> Vec<RawDriveInfo> {
     drives
 }
 
+#[cfg(windows)]
 fn list_unmounted_volumes() -> Vec<RawDriveInfo> {
     let mut volumes = Vec::new();
     let mut name_buf = vec![0u16; 1024];
@@ -307,6 +323,7 @@ fn list_unmounted_volumes() -> Vec<RawDriveInfo> {
 
 /// Physical disk numbers that back the volume mounted at `letter` (e.g. 'C'),
 /// so raw-drive detection can skip disks that already have a drive letter.
+#[cfg(windows)]
 fn disk_numbers_for_letter(letter: char) -> Vec<u32> {
     let path = format!("\\\\.\\{}:", letter);
     let wide_path: Vec<u16> = OsString::from(&path)
@@ -384,6 +401,7 @@ pub fn get_drive_infos() -> Vec<DriveInfo> {
 }
 
 // Internal function that does the actual drive enumeration (expensive operations)
+#[cfg(windows)]
 fn get_drive_infos_internal() -> Vec<DriveInfo> {
     let mut drives = Vec::new();
     let mut drive_labels: Vec<String> = Vec::new();
@@ -564,6 +582,7 @@ fn get_drive_infos_internal() -> Vec<DriveInfo> {
     drives
 }
 
+#[cfg(windows)]
 unsafe fn wcslen(mut ptr: *const u16) -> usize {
     unsafe {
         let mut len = 0;
@@ -580,6 +599,7 @@ pub fn is_raw_physical_drive_path(path: &PathBuf) -> bool {
     s.starts_with(r"\\.\PhysicalDrive")
 }
 
+#[cfg(windows)]
 fn drive_label_from_display(display: &str) -> Option<String> {
     if let Some(open) = display.rfind(" (") {
         if display.ends_with(')') {
@@ -592,6 +612,7 @@ fn drive_label_from_display(display: &str) -> Option<String> {
     None
 }
 
+#[cfg(windows)]
 fn volume_display_name(volume_name: &str) -> String {
     let normalized = normalize_volume_name(volume_name);
     let wide: Vec<u16> = OsString::from(&normalized)
@@ -638,6 +659,7 @@ fn volume_display_name(volume_name: &str) -> String {
     "Raw Volume".to_string()
 }
 
+#[cfg(windows)]
 fn volume_filesystem_name(volume_name: &str) -> Option<String> {
     let normalized = normalize_volume_name(volume_name);
     let wide: Vec<u16> = OsString::from(&normalized)
@@ -674,10 +696,137 @@ fn volume_filesystem_name(volume_name: &str) -> Option<String> {
     None
 }
 
+#[cfg(windows)]
 fn normalize_volume_name(volume_name: &str) -> String {
     if volume_name.ends_with('\\') {
         volume_name.to_string()
     } else {
         format!("{volume_name}\\")
     }
+}
+
+// ---------------- Linux backend ----------------
+
+/// Filesystem types that are kernel/pseudo mounts, never user storage.
+#[cfg(target_os = "linux")]
+const VIRTUAL_FSTYPES: &[&str] = &[
+    "proc",
+    "sysfs",
+    "tmpfs",
+    "devtmpfs",
+    "devpts",
+    "cgroup",
+    "cgroup2",
+    "pstore",
+    "securityfs",
+    "debugfs",
+    "tracefs",
+    "autofs",
+    "mqueue",
+    "bpf",
+    "configfs",
+    "fusectl",
+    "hugetlbfs",
+    "ramfs",
+    "binfmt_misc",
+    "rpc_pipefs",
+    "efivarfs",
+    "selinuxfs",
+    "none",
+];
+
+/// (total, free) bytes via statvfs. glibc's statvfs starts with f_bsize,
+/// f_frsize, f_blocks, f_bfree, f_bavail as 64-bit counters on this ABI;
+/// the buffer is oversized so the callee's full write stays in bounds.
+#[cfg(target_os = "linux")]
+fn statvfs_space(path: &std::path::Path) -> Option<(u64, u64)> {
+    unsafe extern "C" {
+        fn statvfs(path: *const std::ffi::c_char, buf: *mut u64) -> i32;
+    }
+
+    let c_path = std::ffi::CString::new(path.as_os_str().to_string_lossy().as_bytes()).ok()?;
+    let mut buf = [0u64; 16];
+    if unsafe { statvfs(c_path.as_ptr(), buf.as_mut_ptr()) } != 0 {
+        return None;
+    }
+
+    let unit = buf[1].max(buf[0]);
+    if unit == 0 {
+        return None;
+    }
+    Some((buf[2].saturating_mul(unit), buf[4].saturating_mul(unit)))
+}
+
+/// `/dev/sdb1` -> `/sys/class/block/sdb/removable` says whether the whole
+/// device is on removable media.
+#[cfg(target_os = "linux")]
+fn is_removable_block_device(device: &str) -> bool {
+    let name = device.rsplit('/').next().unwrap_or("");
+    let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    if base.is_empty() {
+        return false;
+    }
+    std::fs::read_to_string(format!("/sys/class/block/{base}/removable"))
+        .map(|value| value.trim() == "1")
+        .unwrap_or(false)
+}
+
+/// Decoded /proc/self/mounts: one entry per real mount point, root first.
+#[cfg(target_os = "linux")]
+fn get_drive_infos_internal() -> Vec<DriveInfo> {
+    let mut drives = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else {
+        return drives;
+    };
+
+    for line in mounts.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        if fields.len() < 3 {
+            continue;
+        }
+        let (device, mount_raw, fstype) = (fields[0], fields[1], fields[2]);
+
+        if VIRTUAL_FSTYPES.contains(&fstype) {
+            continue;
+        }
+        if ["/snap/", "/sys", "/proc", "/dev", "/run"]
+            .iter()
+            .any(|prefix| mount_raw.starts_with(prefix))
+        {
+            continue;
+        }
+
+        // Mount points arrive octal-escaped ("\040" for a space).
+        let mount = PathBuf::from(
+            mount_raw
+                .replace("\\040", " ")
+                .replace("\\011", "\t")
+                .replace("\\134", "\\"),
+        );
+        if !seen.insert(mount.clone()) || !mount.is_dir() {
+            continue;
+        }
+
+        let Some((total_space, free_space)) = statvfs_space(&mount) else {
+            continue;
+        };
+
+        drives.push(DriveInfo {
+            display: mount.to_string_lossy().into_owned(),
+            path: mount,
+            is_removable: is_removable_block_device(device),
+            total_space: Some(total_space),
+            free_space: Some(free_space),
+            device_path: Some(device.to_string()),
+        });
+    }
+
+    drives.sort_by(|a, b| {
+        let a_root = a.path == std::path::Path::new("/");
+        let b_root = b.path == std::path::Path::new("/");
+        b_root.cmp(&a_root).then_with(|| a.path.cmp(&b.path))
+    });
+    drives
 }

@@ -1,6 +1,17 @@
 //! Linux backend. Stubs where a Windows service has no counterpart yet;
 //! each one says what the real implementation needs.
 
+/// Opaque stand-in for `HWND`. Linux window functions in the GUI layer take
+/// or pass this without ever inspecting it; winit owns the real window.
+#[derive(Clone, Copy, Default)]
+pub struct WindowHandle;
+
+/// APIs that take an `isize` window handle on Windows get 0 here; the Linux
+/// backend never has a raw handle to pass.
+pub fn window_handle_value(_hwnd: Option<WindowHandle>) -> isize {
+    0
+}
+
 /// No COM on Linux. Shell integrations (portal file dialogs, icon theme
 /// lookups) initialize per call, so there is nothing to do at startup.
 pub fn init_os_services() {}

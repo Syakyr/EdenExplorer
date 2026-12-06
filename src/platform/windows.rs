@@ -3,7 +3,19 @@
 //! earns a facade entry.
 
 use std::os::windows::ffi::OsStrExt;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+
+/// The platform window handle as far as the GUI layer is concerned. On
+/// Windows this is the real `HWND`; GUI code must not name Win32 types
+/// directly so the same call sites compile on every target.
+pub type WindowHandle = HWND;
+
+/// Raw pointer value of the window handle for APIs that take an `isize`
+/// (0 for none). GUI code must not dereference the handle itself.
+pub fn window_handle_value(hwnd: Option<WindowHandle>) -> isize {
+    hwnd.map(|handle| handle.0 as isize).unwrap_or(0)
+}
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, MB_ICONERROR, MB_OK, MessageBoxW, SM_CXSCREEN, SM_CYSCREEN,
 };

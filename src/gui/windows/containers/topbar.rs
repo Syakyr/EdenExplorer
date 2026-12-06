@@ -3,9 +3,9 @@ use crate::gui::icon_system::{AppIcon, paint_icon};
 use crate::gui::utils::{clickable_active_icon, clickable_icon};
 use crate::gui::windows::containers::structs::TopbarAction;
 use crate::gui::windows::windowsoverrides::toggle_window_fullscreen;
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::Pos2;
-use windows::Win32::Foundation::HWND;
 
 pub fn draw_topbar(
     ui: &mut egui::Ui,
@@ -13,7 +13,7 @@ pub fn draw_topbar(
     is_dark: bool,
     is_file_explorer: bool,
     sidebar_collapsed: bool,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     palette: &crate::gui::theme::ThemePalette,
     has_split: bool,
 ) -> TopbarAction {
@@ -153,7 +153,7 @@ fn draw_mode_icons(
     is_dark: bool,
     is_file_explorer: bool,
     sidebar_collapsed: bool,
-    _hwnd: Option<HWND>,
+    _hwnd: Option<WindowHandle>,
     palette: &crate::gui::theme::ThemePalette,
     action: &mut TopbarAction,
     has_split: bool,
@@ -266,7 +266,7 @@ fn draw_mode_icons(
     }
 }
 
-fn draw_drag_region(ui: &mut egui::Ui, hwnd: Option<HWND>) {
+fn draw_drag_region(ui: &mut egui::Ui, hwnd: Option<WindowHandle>) {
     // Remaining empty space: lets the user drag the window from the topbar.
     let drag_rect = ui.available_rect_before_wrap();
     if drag_rect.width() > 0.0 && drag_rect.height() > 0.0 {

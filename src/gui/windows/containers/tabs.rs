@@ -5,10 +5,10 @@ use crate::gui::theme::ThemePalette;
 use crate::gui::utils::truncate_item_text;
 use crate::gui::windows::containers::structs::{TabInfo, TabsAction};
 use crate::gui::windows::windowsoverrides::{CAPTION_CONTROLS_WIDTH, toggle_window_fullscreen};
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::{FontFamily, FontId};
 use std::path::PathBuf;
-use windows::Win32::Foundation::HWND;
 
 const PREFERRED_TAB_WIDTH: f32 = 180.0;
 const MIN_TAB_WIDTH: f32 = 80.0;
@@ -74,7 +74,7 @@ pub fn draw_tabs(
     tab_scroll_offset: f32,
     active_id: u64,
     palette: &ThemePalette,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     scroll_to_id: Option<u64>,
     drag_active: bool,
     drag_hover_target: Option<PathBuf>,

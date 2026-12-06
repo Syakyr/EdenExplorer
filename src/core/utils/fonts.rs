@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::LazyLock;
+#[cfg(windows)]
 use windows::Win32::Foundation::E_FAIL;
+#[cfg(windows)]
 use windows::Win32::Graphics::DirectWrite::*;
+#[cfg(windows)]
 use windows::core::*;
 
 static SYSTEM_FONTS: LazyLock<Vec<String>> =
@@ -10,6 +13,7 @@ static SYSTEM_FONTS: LazyLock<Vec<String>> =
 
 static FONT_PATHS: LazyLock<HashMap<String, PathBuf>> = LazyLock::new(|| get_font_file_paths());
 
+#[cfg(windows)]
 unsafe fn extract_localized_string(localized: &IDWriteLocalizedStrings) -> Result<String> {
     let length = unsafe { localized.GetStringLength(0)? };
 
@@ -22,6 +26,7 @@ unsafe fn extract_localized_string(localized: &IDWriteLocalizedStrings) -> Resul
     Ok(String::from_utf16_lossy(&buffer[..length as usize]))
 }
 
+#[cfg(windows)]
 unsafe fn get_file_path_from_font_file(file: &IDWriteFontFile) -> Option<String> {
     let mut key_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
     let mut key_size: u32 = 0;
@@ -49,6 +54,39 @@ unsafe fn get_file_path_from_font_file(file: &IDWriteFontFile) -> Option<String>
     Some(String::from_utf16_lossy(&path_buffer[..end]))
 }
 
+/// Linux has no font service API to query family names from, so the list is
+/// the file stems found in the standard font directories. Good enough for
+/// the settings font picker, which only needs name -> file mapping.
+#[cfg(target_os = "linux")]
+fn get_system_fonts() -> Result<Vec<String>, String> {
+    let mut fonts: Vec<String> = FONT_PATHS.keys().cloned().collect();
+    fonts.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    Ok(fonts)
+}
+
+#[cfg(target_os = "linux")]
+fn collect_font_files(dir: &std::path::Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_font_files(&path, out, depth + 1);
+            continue;
+        }
+        if let Some(ext) = path.extension() {
+            if ext == "ttf" || ext == "otf" || ext == "ttc" {
+                out.push(path);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn get_system_fonts() -> Result<Vec<String>> {
     unsafe {
         let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -82,8 +120,12 @@ fn get_font_file_paths() -> HashMap<String, PathBuf> {
 
     let user_font_dir = dirs::font_dir().map(|p| p.to_string_lossy().to_string());
 
+    #[cfg(windows)]
     let font_dirs = [r"C:\Windows\Fonts"];
+    #[cfg(target_os = "linux")]
+    let font_dirs: [&str; 0] = [];
 
+    #[cfg(windows)]
     unsafe {
         if let Ok(factory) = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) {
             let mut collection: Option<IDWriteFontCollection> = None;
@@ -182,6 +224,22 @@ fn get_font_file_paths() -> HashMap<String, PathBuf> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    {
+        // System font trees are nested (truetype/dejavu/...), so scan
+        // recursively instead of using the flat font_dirs loop above.
+        let mut files = Vec::new();
+        for dir in ["/usr/share/fonts", "/usr/local/share/fonts"] {
+            collect_font_files(std::path::Path::new(dir), &mut files, 0);
+        }
+        for path in files {
+            if let Some(stem) = path.file_stem() {
+                let name = stem.to_string_lossy().to_string();
+                paths.entry(name).or_insert(path);
+            }
+        }
+    }
+
     paths
 }
 
@@ -200,18 +258,21 @@ pub fn get_font_path(font_name: &str) -> Option<PathBuf> {
         }
     }
 
-    let candidates = [
-        format!(r"C:\Windows\Fonts\{}.ttf", font_name),
-        format!(r"C:\Windows\Fonts\{}.otf", font_name),
-        format!(r"C:\Windows\Fonts\{} Regular.ttf", font_name),
-        format!(r"C:\Windows\Fonts\{}-Regular.ttf", font_name),
-        format!(r"C:\Windows\Fonts\{}_Regular.ttf", font_name),
-    ];
+    #[cfg(windows)]
+    {
+        let candidates = [
+            format!(r"C:\Windows\Fonts\{}.ttf", font_name),
+            format!(r"C:\Windows\Fonts\{}.otf", font_name),
+            format!(r"C:\Windows\Fonts\{} Regular.ttf", font_name),
+            format!(r"C:\Windows\Fonts\{}-Regular.ttf", font_name),
+            format!(r"C:\Windows\Fonts\{}_Regular.ttf", font_name),
+        ];
 
-    for candidate in candidates {
-        let path = PathBuf::from(&candidate);
-        if path.exists() {
-            return Some(path);
+        for candidate in candidates {
+            let path = PathBuf::from(&candidate);
+            if path.exists() {
+                return Some(path);
+            }
         }
     }
 

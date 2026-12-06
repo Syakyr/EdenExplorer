@@ -2,31 +2,47 @@ use crate::core::portable;
 use chrono::{DateTime, Local, TimeZone, Utc};
 use crossbeam_channel::Sender;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+#[cfg(windows)]
 use ntapi::ntioapi::{FILE_DIRECTORY_INFORMATION, IO_STATUS_BLOCK, NtQueryDirectoryFile};
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
 use std::ffi::OsString;
+#[cfg(windows)]
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+#[cfg(windows)]
 use windows::Win32::Foundation::{FILETIME, PROPERTYKEY};
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+#[cfg(windows)]
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_LIST_DIRECTORY, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW,
     OPEN_EXISTING,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Shell::PropertiesSystem::PSGetPropertyKeyFromName;
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{IShellItem, IShellItem2};
+#[cfg(windows)]
 use windows::core::w;
+#[cfg(windows)]
 use windows::core::{GUID, Interface, PCWSTR};
 
+#[cfg(windows)]
 const STATUS_NO_MORE_FILES: i32 = 0x80000006u32 as i32;
+#[cfg(windows)]
 static RECYCLE_DATE_DELETED: OnceLock<PROPERTYKEY> = OnceLock::new();
+#[cfg(windows)]
 static RECYCLE_NAME: OnceLock<PROPERTYKEY> = OnceLock::new();
+#[cfg(windows)]
 static RECYCLE_ORIGINAL_DIRECTORY: OnceLock<PROPERTYKEY> = OnceLock::new();
 pub const MY_PC_PATH: &str = "::MY_PC::";
 pub const MY_RECYCLE_BIN_PATH: &str = "::RECYCLE_BIN::";
@@ -143,6 +159,7 @@ pub fn filetime_to_string(
 }
 
 /// Convert PathBuf -> UTF-16
+#[cfg(windows)]
 fn path_to_wide(path: &Path) -> Vec<u16> {
     let mut w: Vec<u16> = path.as_os_str().encode_wide().collect();
     w.push(0);
@@ -150,6 +167,7 @@ fn path_to_wide(path: &Path) -> Vec<u16> {
 }
 
 /// Open directory handle
+#[cfg(windows)]
 fn open_directory_handle(path: &PathBuf) -> Option<HANDLE> {
     let wide = path_to_wide(path);
     let pcw = PCWSTR(wide.as_ptr());
@@ -171,6 +189,7 @@ fn open_directory_handle(path: &PathBuf) -> Option<HANDLE> {
 }
 
 /// Get drive space
+#[cfg(windows)]
 pub fn get_drive_space(path: &PathBuf) -> Option<(u64, u64)> {
     let wide = path_to_wide(path);
     let pcw = PCWSTR(wide.as_ptr());
@@ -196,6 +215,7 @@ pub fn get_drive_space(path: &PathBuf) -> Option<(u64, u64)> {
 }
 
 /// 🚀 FAST NT-based folder size calculation
+#[cfg(windows)]
 #[allow(dead_code)]
 pub fn calculate_folder_size_fast(path: PathBuf) -> u64 {
     let mut total_size = 0u64;
@@ -278,7 +298,97 @@ pub fn calculate_folder_size_fast(path: PathBuf) -> u64 {
     total_size
 }
 
-/// 🚀 Async directory scan
+/// 100ns ticks since 1601 (the FILETIME epoch) from a SystemTime.
+#[cfg(target_os = "linux")]
+pub fn unix_to_filetime(time: std::time::SystemTime) -> Option<i64> {
+    let nanos = time.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some((nanos as i64) / 100 + 11_644_473_600_000_000)
+}
+
+/// The freedesktop trash holding area, when it exists.
+#[cfg(target_os = "linux")]
+pub fn trash_files_dir() -> Option<PathBuf> {
+    let dir = dirs::data_local_dir()?.join("Trash/files");
+    dir.is_dir().then_some(dir)
+}
+
+/// Async directory scan. Linux reads with `std::fs::read_dir`; the recycle
+/// bin virtual path maps onto the freedesktop trash directory. Deleted-date
+/// and original-location enrichment is Windows-only for now.
+#[cfg(target_os = "linux")]
+pub fn scan_dir_async(
+    path: PathBuf,
+    tx: Sender<FileItem>,
+    date_style: DateStyle,
+    time_format_24h: bool,
+) {
+    thread::spawn(move || {
+        if path.to_string_lossy() == MY_PC_PATH {
+            return;
+        }
+
+        if portable::is_portable_path(&path) {
+            portable::scan_portable_async(path, tx);
+            return;
+        }
+
+        let scan_path = if path.to_string_lossy() == MY_RECYCLE_BIN_PATH {
+            match trash_files_dir() {
+                Some(dir) => dir,
+                None => return,
+            }
+        } else {
+            path.clone()
+        };
+
+        let entries = match std::fs::read_dir(&scan_path) {
+            Ok(entries) => entries,
+            Err(_) => return,
+        };
+
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let full_path = entry.path();
+
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+
+            let is_dir = meta.is_dir();
+            let is_hidden = name.starts_with('.');
+            let file_size = if is_dir { None } else { Some(meta.len()) };
+
+            let modified_time_raw = meta.modified().ok().and_then(unix_to_filetime);
+            let created_time_raw = meta.created().ok().and_then(unix_to_filetime);
+
+            let modified_time = modified_time_raw
+                .and_then(|ft| filetime_to_string(ft, date_style, time_format_24h));
+            let created_time =
+                created_time_raw.and_then(|ft| filetime_to_string(ft, date_style, time_format_24h));
+
+            let item = FileItem::new(
+                name,
+                full_path,
+                is_dir,
+                is_hidden,
+                None,
+                file_size,
+                modified_time,
+                created_time,
+                None,
+                modified_time_raw,
+                created_time_raw,
+                None,
+                None,
+            );
+
+            let _ = tx.send(item);
+        }
+    });
+}
+
+/// Windows: raw NT directory information via NtQueryDirectoryFile.
+#[cfg(windows)]
 pub fn scan_dir_async(
     path: PathBuf,
     tx: Sender<FileItem>,
@@ -411,6 +521,56 @@ pub fn scan_dir_async(
 // ⚡ Fast, accurate folder size calculation with progress updates.
 // Returns false if it stopped early because of shutdown or because the
 // receiver was dropped (the view navigated away, or its tab was closed).
+#[cfg(target_os = "linux")]
+pub fn parallel_directory_scan(
+    path: PathBuf,
+    tx: Sender<(PathBuf, u64, bool)>,
+    shutdown: &AtomicBool,
+) -> bool {
+    let mut total_size = 0u64;
+    let mut stack = vec![path.clone()];
+    let mut last_emit = Instant::now();
+
+    while let Some(dir) = stack.pop() {
+        if shutdown.load(Ordering::Relaxed) {
+            return false;
+        }
+
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+
+        for entry in entries.flatten() {
+            // Symlinked entries are skipped entirely, matching the Windows
+            // reparse-point behaviour.
+            let Ok(symlink_meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if symlink_meta.file_type().is_symlink() {
+                continue;
+            }
+
+            if symlink_meta.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(meta) = entry.metadata() {
+                total_size = total_size.saturating_add(meta.len());
+            }
+        }
+
+        // Emit progress every 100ms
+        if last_emit.elapsed() > Duration::from_millis(100) {
+            if tx.send((path.clone(), total_size, false)).is_err() {
+                return false;
+            }
+            last_emit = Instant::now();
+        }
+    }
+
+    // Final emit
+    tx.send((path, total_size, true)).is_ok()
+}
+
+#[cfg(windows)]
 pub fn parallel_directory_scan(
     path: PathBuf,
     tx: Sender<(PathBuf, u64, bool)>,
@@ -593,6 +753,7 @@ impl FileItem {
     }
 }
 
+#[cfg(windows)]
 #[inline]
 pub fn filetime_struct_to_i64(ft: FILETIME) -> Option<i64> {
     let value = ((ft.dwHighDateTime as u64) << 32) | (ft.dwLowDateTime as u64);
@@ -601,23 +762,27 @@ pub fn filetime_struct_to_i64(ft: FILETIME) -> Option<i64> {
 }
 
 /// Source: Windows SDK propkey.h
+#[cfg(windows)]
 pub const PKEY_SIZE: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC),
     pid: 12,
 };
 
 /// Source: Windows SDK propkey.h
+#[cfg(windows)]
 pub const PKEY_DATE_MODIFIED: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC),
     pid: 14,
 };
 
 /// Source: Windows SDK propkey.h
+#[cfg(windows)]
 pub const PKEY_DATE_CREATED: PROPERTYKEY = PROPERTYKEY {
     fmtid: GUID::from_u128(0xB725F130_47EF_101A_A5F1_02608C9EEBAC),
     pid: 15,
 };
 
+#[cfg(windows)]
 pub fn get_shell_item_metadata(
     item: &IShellItem,
     date_style: DateStyle,
@@ -690,6 +855,7 @@ pub fn get_shell_item_metadata(
     )
 }
 
+#[cfg(windows)]
 fn recycle_date_deleted_key() -> &'static PROPERTYKEY {
     RECYCLE_DATE_DELETED.get_or_init(|| {
         let mut key = PROPERTYKEY::default();
@@ -701,6 +867,7 @@ fn recycle_date_deleted_key() -> &'static PROPERTYKEY {
     })
 }
 
+#[cfg(windows)]
 fn recycle_name_key() -> &'static PROPERTYKEY {
     RECYCLE_NAME.get_or_init(|| {
         let mut key = PROPERTYKEY::default();
@@ -712,6 +879,7 @@ fn recycle_name_key() -> &'static PROPERTYKEY {
     })
 }
 
+#[cfg(windows)]
 fn recycle_original_directory_key() -> &'static PROPERTYKEY {
     RECYCLE_ORIGINAL_DIRECTORY.get_or_init(|| {
         let mut key = PROPERTYKEY::default();

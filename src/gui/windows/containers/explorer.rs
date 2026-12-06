@@ -10,13 +10,13 @@ use crate::gui::windows::containers::structs::{
     ItemViewerDisplayMode, ItemViewerNavBarAction, RenameState, TabView, TagsState,
 };
 use crate::gui::windows::structs::{SettingsWindow, ThemeCustomizer};
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::ScrollArea;
 use egui_extras::{Size, StripBuilder};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use windows::Win32::Foundation::HWND;
 
 /// Draws one view's breadcrumb + item viewer + status bar (the content of
 /// either half of a split tab, or the whole content area for an unsplit tab).
@@ -26,7 +26,7 @@ pub fn draw_tab_content(
     i18n: &I18n,
     icon_cache: &IconCache,
     palette: &ThemePalette,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     view: &mut TabView,
     tab_id: u64,
     is_favorited: bool,

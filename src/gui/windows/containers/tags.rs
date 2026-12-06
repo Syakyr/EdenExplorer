@@ -10,19 +10,19 @@ use crate::gui::windows::containers::structs::TagsState;
 use crate::gui::windows::windowsoverrides::{
     CAPTION_CONTROLS_WIDTH, TITLE_BAR_HEIGHT, handle_draw_windows_buttons, toggle_window_fullscreen,
 };
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::FontId;
 use egui::ScrollArea;
 use egui::containers::{Popup, PopupCloseBehavior};
 use std::path::PathBuf;
-use windows::Win32::Foundation::HWND;
 
 pub fn draw_tags(
     ui: &mut egui::Ui,
     i18n: &I18n,
     icon_cache: &IconCache,
     palette: &ThemePalette,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     tags_state: &mut TagsState,
 ) -> bool {
     let mut changed = false;
@@ -742,7 +742,7 @@ pub fn draw_container_header(
     i18n: &I18n,
     ui: &mut egui::Ui,
     palette: &ThemePalette,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
 ) {
     let controls_width = CAPTION_CONTROLS_WIDTH;
     let full_width = ui.available_width();

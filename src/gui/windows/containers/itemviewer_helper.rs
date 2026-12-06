@@ -23,13 +23,13 @@ use crate::gui::windows::containers::structs::{
 };
 use crate::gui::windows::shell_context_menu::ShellContextMenu;
 use crate::gui::windows::structs::{SettingsWindow, ThemeCustomizer};
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::containers::{Popup, PopupCloseBehavior};
 use egui::text::{CCursor, CCursorRange};
 use egui::{FontFamily, FontId};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::HWND;
 
 const ITEM_VIEWER_COLUMN_RESIZE_ACTIVE_ID: &str = "item_viewer_column_resize_active";
 
@@ -106,7 +106,7 @@ pub fn handle_context_menu_actions(
     _palette: &ThemePalette,
     explorer_state: &mut ExplorerState,
     settings_window: &SettingsWindow,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
 ) {
     // Apply context-menu-specific typography
     apply_eden_visual_overrides(ui, _palette);
@@ -326,6 +326,9 @@ pub fn handle_context_menu_actions(
         }
     }
 
+    // The Windows shell menu (native mode and the compatibility-mode append)
+    // has no Linux counterpart; Eden's own actions above carry the menu.
+    #[cfg(windows)]
     if settings_window
         .current_settings
         .windows_context_menu_enabled
@@ -344,15 +347,18 @@ pub fn handle_context_menu_actions(
         return;
     }
 
-    // Compatibility mode keeps Eden's menu and appends the Windows shell menu
-    // while preserving the shell-provided submenu hierarchy.
-    ui.separator();
-    if let Some(cache) = explorer_state.windows_context_menu_cache.as_ref() {
-        draw_shell_menu_items(ui, cache.menu.items(), &cache.menu, hwnd, all_shortcuts);
-    } else if hwnd.is_none() {
-        ui.label(i18n.tr("contextmenu_windows_menu_available_missing"));
-    } else {
-        ui.label(i18n.tr("contextmenu_windows_menu_unavailable"));
+    #[cfg(windows)]
+    {
+        // Compatibility mode keeps Eden's menu and appends the Windows shell menu
+        // while preserving the shell-provided submenu hierarchy.
+        ui.separator();
+        if let Some(cache) = explorer_state.windows_context_menu_cache.as_ref() {
+            draw_shell_menu_items(ui, cache.menu.items(), &cache.menu, hwnd, all_shortcuts);
+        } else if hwnd.is_none() {
+            ui.label(i18n.tr("contextmenu_windows_menu_available_missing"));
+        } else {
+            ui.label(i18n.tr("contextmenu_windows_menu_unavailable"));
+        }
     }
 }
 
@@ -360,7 +366,7 @@ fn draw_shell_menu_items(
     ui: &mut egui::Ui,
     items: &[crate::gui::windows::shell_context_menu::ShellContextMenuItem],
     menu: &ShellContextMenu,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     suppress_open_file_location: bool,
 ) {
     for item in items {
@@ -400,7 +406,7 @@ fn draw_shell_menu_items(
 
 fn invoke_shell_menu_item(
     menu: &ShellContextMenu,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     item: &crate::gui::windows::shell_context_menu::ShellContextMenuItem,
 ) {
     if let Some(hwnd) = hwnd {
@@ -994,7 +1000,7 @@ pub fn handle_global_actions(
     is_recycle_bin_view: bool,
     theme_customizer_window: &mut ThemeCustomizer,
     settings_windows: &mut SettingsWindow,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
 ) -> Option<ItemViewerAction> {
     let mut action: Option<ItemViewerAction> = None;
 

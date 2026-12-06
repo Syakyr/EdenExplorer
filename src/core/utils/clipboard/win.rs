@@ -1,3 +1,6 @@
+//! Windows clipboard backend: CF_HDROP file lists and CF_UNICODETEXT.
+
+use super::ClipboardFileRead;
 use std::ffi::OsStr;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStrExt;
@@ -16,12 +19,6 @@ use windows::core::PCWSTR;
 
 const CLIPBOARD_OPEN_ATTEMPTS: usize = 5;
 const CLIPBOARD_OPEN_RETRY_DELAY: Duration = Duration::from_millis(10);
-
-pub enum ClipboardFileRead {
-    Files(Vec<PathBuf>),
-    Empty,
-    Unavailable,
-}
 
 /// Opens the clipboard for reading.
 ///
@@ -45,7 +42,7 @@ fn open_clipboard_for_read() -> bool {
 ///
 /// This must use a real HWND. Opening with NULL and then calling EmptyClipboard()
 /// makes the clipboard owner NULL, which causes SetClipboardData() to fail.
-fn open_clipboard_for_write(hwnd: Option<HWND>) -> bool {
+fn open_clipboard_for_write(hwnd: Option<crate::platform::WindowHandle>) -> bool {
     let Some(hwnd) = hwnd else {
         return false;
     };
@@ -67,7 +64,7 @@ fn open_clipboard_for_write(hwnd: Option<HWND>) -> bool {
 ///
 /// This requires a real HWND so that EmptyClipboard assigns clipboard ownership
 /// to our application.
-pub fn clear_clipboard_files(hwnd: Option<HWND>) {
+pub fn clear_clipboard_files(hwnd: Option<crate::platform::WindowHandle>) {
     let Some(hwnd) = hwnd else {
         return;
     };
@@ -80,7 +77,11 @@ pub fn clear_clipboard_files(hwnd: Option<HWND>) {
     }
 }
 
-pub fn set_clipboard_files(hwnd: Option<HWND>, paths: &[PathBuf], cut: bool) -> bool {
+pub fn set_clipboard_files(
+    hwnd: Option<crate::platform::WindowHandle>,
+    paths: &[PathBuf],
+    cut: bool,
+) -> bool {
     let Some(hwnd) = hwnd else {
         return false;
     };
@@ -342,7 +343,7 @@ pub fn is_clipboard_cut() -> bool {
     is_cut
 }
 
-pub fn copy_text_to_clipboard(hwnd: Option<HWND>, text: &str) -> bool {
+pub fn copy_text_to_clipboard(hwnd: Option<crate::platform::WindowHandle>, text: &str) -> bool {
     let Some(hwnd) = hwnd else {
         return false;
     };

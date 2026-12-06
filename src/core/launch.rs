@@ -2,25 +2,39 @@ use crate::core::fs::{MY_PC_PATH, MY_RECYCLE_BIN_PATH};
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
+#[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
 use std::mem::size_of;
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
+#[cfg(windows)]
 use std::thread;
+#[cfg(windows)]
 use std::time::Duration;
 use unic_langid::LanguageIdentifier;
+#[cfg(windows)]
 use windows::Win32::Foundation::CloseHandle;
+#[cfg(windows)]
 use windows::Win32::Foundation::ERROR_ALREADY_EXISTS;
+#[cfg(windows)]
 use windows::Win32::Foundation::HANDLE;
+#[cfg(windows)]
 use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
+#[cfg(windows)]
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+#[cfg(windows)]
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex};
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, SW_RESTORE, SendMessageW, SetForegroundWindow, ShowWindow, WM_COPYDATA,
 };
+#[cfg(windows)]
 use windows::core::PCWSTR;
 
 #[derive(RustEmbed)]
@@ -31,6 +45,7 @@ const INSTANCE_MUTEX: &str = "Local\\EdenExplorer.SingleInstance.v1";
 const WINDOW_TITLE: &str = "EdenExplorer";
 const COPYDATA_ID: usize = 0x4544_454e;
 static FORWARDED_PATHS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+#[cfg(windows)]
 const LANGUAGE_MAP: &[(u16, &str)] = &[
     // English
     (0x0409, "en-US"),
@@ -56,8 +71,17 @@ const LANGUAGE_MAP: &[(u16, &str)] = &[
     (0x0C04, "zh-HK"),
 ];
 
+/// Windows: owns the single-instance mutex handle.
+#[cfg(windows)]
 pub struct InstanceGuard {
     handle: HANDLE,
+}
+
+/// Linux: owns the flock'd lock file; dropping it closes the file and
+/// releases the lock.
+#[cfg(target_os = "linux")]
+pub struct InstanceGuard {
+    _lock: std::fs::File,
 }
 
 #[derive(Debug, Default)]
@@ -159,6 +183,7 @@ impl LaunchI18n {
     }
 }
 
+#[cfg(windows)]
 impl Drop for InstanceGuard {
     fn drop(&mut self) {
         unsafe {
@@ -166,6 +191,11 @@ impl Drop for InstanceGuard {
             let _ = CloseHandle(self.handle);
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+pub fn system_locale() -> String {
+    sys_locale::get_locale().unwrap_or_else(|| "en-US".to_string())
 }
 
 #[cfg(windows)]
@@ -217,6 +247,75 @@ pub fn existing_directories(options: &LaunchOptions) -> Result<Vec<PathBuf>, Lau
     Ok(paths)
 }
 
+#[cfg(target_os = "linux")]
+fn runtime_dir() -> PathBuf {
+    dirs::runtime_dir().unwrap_or_else(std::env::temp_dir)
+}
+
+/// Primary instance: listen for paths forwarded by later launches over a
+/// unix socket in the runtime dir (user-only by construction).
+#[cfg(target_os = "linux")]
+fn spawn_path_listener(lock_path: &Path) {
+    use std::io::Read;
+    use std::os::unix::net::UnixListener;
+
+    let sock_path = lock_path.with_extension("sock");
+    let _ = std::fs::remove_file(&sock_path);
+    let Ok(listener) = UnixListener::bind(&sock_path) else {
+        return;
+    };
+
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut buf = String::new();
+            if stream.read_to_string(&mut buf).is_err() {
+                continue;
+            }
+            let paths: Vec<PathBuf> = buf
+                .lines()
+                .map(PathBuf::from)
+                .filter(|path| is_virtual_path(path) || path.is_dir())
+                .collect();
+            if paths.is_empty() {
+                continue;
+            }
+            if let Ok(mut pending) = FORWARDED_PATHS.lock() {
+                pending.extend(paths);
+            }
+            crate::gui::windows::windowsoverrides::request_repaint();
+        }
+        let _ = std::fs::remove_file(&sock_path);
+    });
+}
+
+#[cfg(target_os = "linux")]
+pub fn acquire_or_forward(paths: &[PathBuf]) -> Result<Option<InstanceGuard>, LaunchError> {
+    use std::os::unix::io::AsRawFd;
+
+    unsafe extern "C" {
+        fn flock(fd: i32, operation: i32) -> i32;
+    }
+    const LOCK_EX_NB: i32 = 0x2 | 0x4;
+
+    let lock_path = runtime_dir().join("EdenExplorer.SingleInstance.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| LaunchError::MutexCreate(e.to_string()))?;
+
+    if unsafe { flock(file.as_raw_fd(), LOCK_EX_NB) } != 0 {
+        // Another instance holds the lock: forward and exit.
+        return forward_paths_linux(paths).map(|_| None);
+    }
+
+    spawn_path_listener(&lock_path);
+    Ok(Some(InstanceGuard { _lock: file }))
+}
+
+#[cfg(windows)]
 pub fn acquire_or_forward(paths: &[PathBuf]) -> Result<Option<InstanceGuard>, LaunchError> {
     let name = wide(INSTANCE_MUTEX);
     let handle = unsafe { CreateMutexW(None, true, PCWSTR(name.as_ptr())) }
@@ -233,6 +332,7 @@ pub fn acquire_or_forward(paths: &[PathBuf]) -> Result<Option<InstanceGuard>, La
     }
 }
 
+#[cfg(windows)]
 pub fn receive_copydata(lparam: LPARAM) -> bool {
     let data = unsafe { (lparam.0 as *const COPYDATASTRUCT).as_ref() };
     let Some(data) = data else { return false };
@@ -262,6 +362,7 @@ pub fn take_forwarded_paths() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+#[cfg(windows)]
 fn wide(value: &str) -> Vec<u16> {
     std::ffi::OsStr::new(value)
         .encode_wide()
@@ -309,6 +410,26 @@ fn load_locale(bundle: &mut FluentBundle<FluentResource>, locale: &str) {
     }
 }
 
+/// Linux forwarding: newline-joined paths over the runtime-dir unix socket.
+#[cfg(target_os = "linux")]
+fn forward_paths_linux(paths: &[PathBuf]) -> Result<(), LaunchError> {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+
+    let sock_path = runtime_dir().join("EdenExplorer.SingleInstance.sock");
+    let mut stream = UnixStream::connect(&sock_path).map_err(|_| LaunchError::WindowNotReady)?;
+    let payload: Vec<String> = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    stream
+        .write_all(payload.join("\n").as_bytes())
+        .map_err(|_| LaunchError::WindowRejected)?;
+    stream.flush().ok();
+    Ok(())
+}
+
+#[cfg(windows)]
 fn forward_paths(paths: &[PathBuf]) -> Result<(), LaunchError> {
     let mut payload: Vec<u16> = Vec::new();
     for path in paths {
@@ -385,11 +506,6 @@ pub fn is_virtual_path(path: &Path) -> bool {
         path.to_string_lossy().as_ref(),
         MY_PC_PATH | MY_RECYCLE_BIN_PATH
     )
-}
-
-#[cfg(not(windows))]
-pub fn take_forwarded_paths() -> Vec<PathBuf> {
-    Vec::new()
 }
 
 #[cfg(test)]

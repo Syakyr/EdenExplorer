@@ -322,7 +322,7 @@ fn read_paths_from_data_object(
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/dragdrop.rs"]
+#[path = "../../../../tests/unit/dragdrop.rs"]
 mod tests;
 
 pub struct WindowsDragDropBackend {

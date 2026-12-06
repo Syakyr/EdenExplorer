@@ -14,13 +14,13 @@ use crate::gui::windows::containers::structs::{
     RenameState, TabView, TagInfo, TagsState,
 };
 use crate::gui::windows::structs::{SettingsWindow, ThemeCustomizer};
+use crate::platform::WindowHandle;
 use eframe::egui;
 use egui::containers::{Popup, PopupCloseBehavior};
 use egui::{FontFamily, FontId};
 use egui_extras::{Column, TableBuilder};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use windows::Win32::Foundation::HWND;
 
 pub fn draw_item_viewer(
     ui: &mut egui::Ui,
@@ -51,7 +51,7 @@ pub fn draw_item_viewer(
     tags_state: &mut TagsState,
     theme_customizer_window: &mut ThemeCustomizer,
     settings_window: &mut SettingsWindow,
-    hwnd: Option<HWND>,
+    hwnd: Option<WindowHandle>,
     is_focused: bool,
     active_tab_id: u64,
     viewport_width: f32,
